@@ -1,0 +1,477 @@
+{
+  "repository": "https://github.com/espressif/esp-iot-solution",
+  "commit": "4962410c80a51cd5822da1d8d2041eb4285265f1",
+  "target": "esp32s3",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "size": 11358
+    },
+    {
+      "path": "components/keyboard_button/CHANGELOG.md",
+      "sha": "36c8d416e9d481082d32fb49f77f6bf4e5d3c168",
+      "size": 439
+    },
+    {
+      "path": "components/keyboard_button/CMakeLists.txt",
+      "sha": "2432c8ca7f02bce63a6044fb5ec30e5c86bdb6f2",
+      "size": 375
+    },
+    {
+      "path": "components/keyboard_button/README.md",
+      "sha": "e47a39665cff6cd67c1ab1f3a9bcc089978e38c0",
+      "size": 943
+    },
+    {
+      "path": "components/keyboard_button/idf_component.yml",
+      "sha": "27421e031d291105a52f6f0341210857bb54173f",
+      "size": 612
+    },
+    {
+      "path": "components/keyboard_button/include/kbd_gpio.h",
+      "sha": "1c3abe5b25874d58c4cfe156b84c14218fbdf602",
+      "size": 4668
+    },
+    {
+      "path": "components/keyboard_button/include/kbd_gptimer.h",
+      "sha": "2c2bc70d5cf5f3986cc88488726ea2ea45436e2f",
+      "size": 1759
+    },
+    {
+      "path": "components/keyboard_button/include/keyboard_button.h",
+      "sha": "6c404ba82ede4f313cae71b42daf9b880084fb47",
+      "size": 6153
+    },
+    {
+      "path": "components/keyboard_button/keyboard_button.c",
+      "sha": "c8d72f1c5b85e0c2621d4227464fc0d8ea30d56a",
+      "size": 22963
+    },
+    {
+      "path": "components/keyboard_button/license.txt",
+      "sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "size": 11358
+    },
+    {
+      "path": "components/keyboard_button/src/kbd_gpio.c",
+      "sha": "07514d1a38ba389dcbd5fd5851cbc2c08e6fc475",
+      "size": 3913
+    },
+    {
+      "path": "components/keyboard_button/src/kbd_gptimer.c",
+      "sha": "a1b49d63409f143c526feb963a37824a3e66ef7b",
+      "size": 2493
+    },
+    {
+      "path": "components/keyboard_button/test_apps/CMakeLists.txt",
+      "sha": "7cf857fb332c50be9fd6c13845d0d2e64d4f84a4",
+      "size": 605
+    },
+    {
+      "path": "components/keyboard_button/test_apps/main/CMakeLists.txt",
+      "sha": "47ccb852aca243248d17d158438cc48e3c4b74ba",
+      "size": 152
+    },
+    {
+      "path": "components/keyboard_button/test_apps/main/idf_component.yml",
+      "sha": "55d63e630dc8bfd9cfe3fffab9d70429b86cfbe9",
+      "size": 136
+    },
+    {
+      "path": "components/keyboard_button/test_apps/main/keyboard_test.c",
+      "sha": "26c96c413d01196fa7d3917ac586ba8d8edee97d",
+      "size": 5280
+    },
+    {
+      "path": "components/keyboard_button/test_apps/sdkconfig.defaults",
+      "sha": "057bce0b25e3632fda2f2b89e9aaab1918359c24",
+      "size": 315
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/CHANGELOG.md",
+      "sha": "42b4da8f0bc7c51ba5f6ff5f105e99884ad91cb5",
+      "size": 669
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/CMakeLists.txt",
+      "sha": "01b74baee8dafd0e74c3fc03a6ca9b250ff7bf68",
+      "size": 229
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/Kconfig",
+      "sha": "322dab0e22ab2846eda412e7e262be6e22c5aae8",
+      "size": 2974
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/README.md",
+      "sha": "9bacb567e8d7f8299d997d035b0b24dd99e437d1",
+      "size": 6171
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/adc_battery_estimation.c",
+      "sha": "65dd412d7f85e4ec71e14460e237289169626440",
+      "size": 17610
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/idf_component.yml",
+      "sha": "6670635a5731378d8d583eefeabef2e8c072950b",
+      "size": 504
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/include/adc_battery_estimation.h",
+      "sha": "ccbb684af15af15d6ab09abd4c93d3649131b442",
+      "size": 6866
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/license.txt",
+      "sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "size": 11358
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/test_apps/CMakeLists.txt",
+      "sha": "dcacebf367b75eb6b1a9b010880b56a761fce5f6",
+      "size": 325
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/test_apps/main/CMakeLists.txt",
+      "sha": "9d698e1ad3dbb6cdd57e64b733d51091d2984114",
+      "size": 139
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/test_apps/main/adc_battery_estimation_test.c",
+      "sha": "d81ae726a7b8235feee88ec88c52ff257bd45083",
+      "size": 10399
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/test_apps/main/idf_component.yml",
+      "sha": "3a8d8435f2fd043acb58097516632dc0aaa326b0",
+      "size": 125
+    },
+    {
+      "path": "components/sensors/battery_fuel_gauge/adc_battery_estimation/test_apps/sdkconfig.defaults",
+      "sha": "24fd2c9f699be81970c880380d8cc551ac9f6f19",
+      "size": 87
+    },
+    {
+      "path": "examples/keyboard/CMakeLists.txt",
+      "sha": "8f4eacb7eafd54d74adcba6d920bce9ca3ada37d",
+      "size": 880
+    },
+    {
+      "path": "examples/keyboard/README.md",
+      "sha": "d8ade092408a5b122ea5f212d770595dfe7c22d8",
+      "size": 5158
+    },
+    {
+      "path": "examples/keyboard/README_cn.md",
+      "sha": "a151df45227ade05049c208c111f27ec90eaf572",
+      "size": 4339
+    },
+    {
+      "path": "examples/keyboard/common/hid_report_types.h",
+      "sha": "2f5f93347e808fa63114f34b41ca4b0460585d64",
+      "size": 654
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/CMakeLists.txt",
+      "sha": "165a4d4a00e034697713823b1fd21a83133d4af8",
+      "size": 239
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/LICENSE",
+      "sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "size": 11358
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/README.md",
+      "sha": "8528ec7a65d4a889b5222b8af8f555866c3a16d6",
+      "size": 4089
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/esp32_h4_kbd_kit.c",
+      "sha": "7c4670a1602a37b7fe323d1e4b43b30606177b0d",
+      "size": 4018
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/idf_component.yml",
+      "sha": "95565a0841fa3fb0148394542e6b3b976c08f309",
+      "size": 301
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/esp-bsp.h",
+      "sha": "e86ed5417ce577a02bdb8b181553a20a56955634",
+      "size": 165
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/esp32_h4_kbd_kit.h",
+      "sha": "687badd775897b724e8946d619ee4f64d169d6df",
+      "size": 630
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/keyboard.h",
+      "sha": "c8dc42495718895b9d2254a7535e9c0d83634bf1",
+      "size": 1516
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/keycodes.h",
+      "sha": "0017cc8581992e0480bb0656e144fc834d252a6f",
+      "size": 45139
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/keymap.h",
+      "sha": "1a48f61fbe3382152f9d3d752617ab17a768141b",
+      "size": 4340
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/lightmap.h",
+      "sha": "f85b73f36d42e38dcc3a930b6543307f33d68bfb",
+      "size": 4097
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/quantum_keycodes.h",
+      "sha": "9602fd6a2679aac3c45e54dda3d2d31e647d453d",
+      "size": 7857
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/quantum_keycodes_legacy.h",
+      "sha": "7dec2ec2f90f1b6efcd37dbc63df5faa4d9f3818",
+      "size": 3082
+    },
+    {
+      "path": "examples/keyboard/components/esp32_h4_kbd_kit/include/bsp/sequencer.h",
+      "sha": "062926b3f6ae34bf04d156c771366586064ac775",
+      "size": 930
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/CMakeLists.txt",
+      "sha": "0531f42d42cbe04af3b31fbfeee407d82c9283c0",
+      "size": 239
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/LICENSE",
+      "sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "size": 11358
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/README.md",
+      "sha": "bb9170002c6a984607cb16208ca655260d6acbc2",
+      "size": 3965
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/esp32_s3_kbd_kit.c",
+      "sha": "8bb21d477ef03c00af0d1e92aafec8b6c06819a1",
+      "size": 4023
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/idf_component.yml",
+      "sha": "3aeebc040ac2d9596775afd64cf31e17245f045a",
+      "size": 301
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/esp-bsp.h",
+      "sha": "b626b1a2cc15617a528455bdb3a471b2f0dfb4d0",
+      "size": 170
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/esp32_s3_kbd_kit.h",
+      "sha": "c0799076195e575e86ccbccc9342bee5e0b1a1bd",
+      "size": 630
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/keyboard.h",
+      "sha": "1d373af6d6a8cc017e86b8b9cc3cf888edb3f89c",
+      "size": 1516
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/keycodes.h",
+      "sha": "3a6a86159183bd01b192c283d0f917d52bd2943f",
+      "size": 45139
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/keymap.h",
+      "sha": "a45467d3e8051decf857a44700aedaa04c441f69",
+      "size": 4340
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/lightmap.h",
+      "sha": "d7967003bbc89da52027a05555acd632fbc6c831",
+      "size": 4096
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/quantum_keycodes.h",
+      "sha": "9cf8e63df140f6a310e448160fc1afda1fc76a35",
+      "size": 7857
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/quantum_keycodes_legacy.h",
+      "sha": "36f224d61dcafed1096914846bae7b3ed1ffb62f",
+      "size": 3082
+    },
+    {
+      "path": "examples/keyboard/components/esp32_s3_kbd_kit/include/bsp/sequencer.h",
+      "sha": "4ebc64bf0f1b786dee05e41a74968bbbf4d9c57c",
+      "size": 930
+    },
+    {
+      "path": "examples/keyboard/components/lamp_array_matrix/CMakeLists.txt",
+      "sha": "a941e22ba79b41913d10cb22a611df206a0a6384",
+      "size": 77
+    },
+    {
+      "path": "examples/keyboard/components/lamp_array_matrix/idf_component.yml",
+      "sha": "18ba69b6aa3da1276e27d73d93cf4b753c04d3a1",
+      "size": 139
+    },
+    {
+      "path": "examples/keyboard/components/lamp_array_matrix/lamp_array_matrix.c",
+      "sha": "29a8a5f46330d7576986b61039c668c540426281",
+      "size": 3575
+    },
+    {
+      "path": "examples/keyboard/components/lamp_array_matrix/lamp_array_matrix.h",
+      "sha": "b5199513c5e31925995df64ff3445583afe93071",
+      "size": 2694
+    },
+    {
+      "path": "examples/keyboard/components/lamp_array_matrix/pixel.c",
+      "sha": "5bed56078d733d008096cb38a79ef30cbecb949c",
+      "size": 3692
+    },
+    {
+      "path": "examples/keyboard/components/lamp_array_matrix/pixel.h",
+      "sha": "9a0bc33542fd1a80720422030f7202aa28f53ecb",
+      "size": 649
+    },
+    {
+      "path": "examples/keyboard/hid_device/tusb_config.h",
+      "sha": "19fb9862d154cbeafa89ae786f070b2c40bf36a5",
+      "size": 3665
+    },
+    {
+      "path": "examples/keyboard/hid_device/usb_descriptors.c",
+      "sha": "cb45f8a80f95fae53608bef0f30350aa17226c9f",
+      "size": 6309
+    },
+    {
+      "path": "examples/keyboard/hid_device/usb_descriptors.h",
+      "sha": "aa91be0f571ef8c584683538bcb589d7f350977e",
+      "size": 16603
+    },
+    {
+      "path": "examples/keyboard/main/CMakeLists.txt",
+      "sha": "99126f19e739e91946112bdf628b2433030bd5bf",
+      "size": 1488
+    },
+    {
+      "path": "examples/keyboard/main/Kconfig.projbuild",
+      "sha": "7a3741204d190f254894627f43b1158bfa2451b5",
+      "size": 2821
+    },
+    {
+      "path": "examples/keyboard/main/battery_adc.c",
+      "sha": "3d70b5305ae7a22cd61df96dfa4e96aace43edb2",
+      "size": 2132
+    },
+    {
+      "path": "examples/keyboard/main/battery_adc.h",
+      "sha": "103b33e6607317d440a44ae29df94a62e9079aff",
+      "size": 381
+    },
+    {
+      "path": "examples/keyboard/main/ble_hid.c",
+      "sha": "7b319c0a5694e5dffd518e1fb62c1a4575d6beab",
+      "size": 7240
+    },
+    {
+      "path": "examples/keyboard/main/ble_hid.h",
+      "sha": "f5c0a09719955addd37d20c0f7fcd975c048a234",
+      "size": 827
+    },
+    {
+      "path": "examples/keyboard/main/btn_progress.c",
+      "sha": "bec3232174f8853405b86ffaf100c5a06b0e6bce",
+      "size": 8870
+    },
+    {
+      "path": "examples/keyboard/main/btn_progress.h",
+      "sha": "b5afccd6149ba10b77d28803b9251068b212466f",
+      "size": 1171
+    },
+    {
+      "path": "examples/keyboard/main/esp_hid_gap.c",
+      "sha": "53baa819de88befa35cf876209e85b6bc3c36dc9",
+      "size": 19874
+    },
+    {
+      "path": "examples/keyboard/main/esp_hid_gap.h",
+      "sha": "eb07d03f389c45f634bf1436a2d51c9a282e28d9",
+      "size": 1353
+    },
+    {
+      "path": "examples/keyboard/main/hid_transport.c",
+      "sha": "ffe51c4cb579de7f7ccff9d1adf74fb1d17539cb",
+      "size": 2457
+    },
+    {
+      "path": "examples/keyboard/main/hid_transport.h",
+      "sha": "59565633d533231ab3fce8295dd65035c3189405",
+      "size": 873
+    },
+    {
+      "path": "examples/keyboard/main/hw_mode_switch.c",
+      "sha": "eda6ee6dd990a9215e5efc30be95d5f012d1568a",
+      "size": 6195
+    },
+    {
+      "path": "examples/keyboard/main/hw_mode_switch.h",
+      "sha": "d9597fd5622e5faa570b20fe301d8720c1e83f1b",
+      "size": 504
+    },
+    {
+      "path": "examples/keyboard/main/idf_component.yml",
+      "sha": "980e4801d9c619ff0e695b5088caf80f189b2dd6",
+      "size": 489
+    },
+    {
+      "path": "examples/keyboard/main/main.c",
+      "sha": "f1b92d7c3301c4cfe172292d8b904124d71e8048",
+      "size": 4468
+    },
+    {
+      "path": "examples/keyboard/main/settings.c",
+      "sha": "45da5d01ea183a6dc9d5bd8cc0f68c183294687f",
+      "size": 2245
+    },
+    {
+      "path": "examples/keyboard/main/settings.h",
+      "sha": "015b8f82be618143ee3e3cb4fcf5908bc88360fe",
+      "size": 732
+    },
+    {
+      "path": "examples/keyboard/main/tinyusb_hid.c",
+      "sha": "55307bb3d94a2f92ed6065e75ed0bf7060630f54",
+      "size": 7259
+    },
+    {
+      "path": "examples/keyboard/main/tinyusb_hid.h",
+      "sha": "fe6ed41f9e6f35e4f4750301ea47ec87fd841382",
+      "size": 9902
+    },
+    {
+      "path": "examples/keyboard/sdkconfig.defaults",
+      "sha": "a8fe7801552fa8b4fa4d4e6e703955ef23c70d21",
+      "size": 1909
+    },
+    {
+      "path": "examples/keyboard/sdkconfig.defaults.esp32h4",
+      "sha": "15347319f468ff7362bb818adefb8ea73ca57f9c",
+      "size": 1333
+    },
+    {
+      "path": "examples/keyboard/sdkconfig.defaults.esp32s3",
+      "sha": "d1aa4753e8f902263cfd6316f129557aa2f66cc6",
+      "size": 374
+    }
+  ]
+}

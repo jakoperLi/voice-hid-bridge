@@ -1,0 +1,13 @@
+# Local tools, builds, and device data
+/.tools/
+/build/
+/backups/
+/artifacts/*
+!/artifacts/README.md
+
+.DS_Store
+__pycache__/
+*.py[cod]
+*.log
+.env
+.env.*

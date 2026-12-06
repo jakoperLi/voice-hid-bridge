@@ -1,0 +1,420 @@
+import AppKit
+import AVFoundation
+import Combine
+import Foundation
+import Speech
+import os
+
+private let outputLog = Logger(subsystem: "local.voicehidbridge.dualkeyvoice", category: "output")
+
+final class AppModel: ObservableObject {
+    @Published var preview = ""
+    @Published var link = "正在初始化蓝牙"
+    @Published var notice = "点「录音」或使用 DualKey 开始。"
+    @Published var state: WireStatus?
+    @Published private(set) var lights: DeviceLights?
+    @Published private(set) var lightsMessage = ""
+    @Published private(set) var paletteDraft: LightPalette?
+    @Published private(set) var bindings: DeviceBindings?
+    @Published private(set) var bindingsDraft: DeviceBindings?
+    @Published private(set) var bindingsUnavailable = false
+    @Published private(set) var savingDevice = false
+    @Published private(set) var deviceNotice = ""
+    @Published var recording = false
+    @Published var recognizing = false
+    @Published var sending: UInt32?
+    @Published var settings: VoiceSettings { didSet { save() } }
+    @Published var direct = false { didSet { save() } }
+    @Published var commit = true { didSet { save() } }
+    @Published var gap = true { didSet { save() } }
+    @Published var strategy: UInt8 = 0 { didSet { save() } }
+    @Published var typingPace: TypingPace = .automatic { didSet { save() } }
+
+    var isWorking: Bool { recording || recognizing || sending != nil }
+    var canConfigureDevice: Bool {
+        guard let state, state.authorized, state.key1Action != nil, state.mode != 0, state.stage == 0 else { return false }
+        return !isWorking && micRequest == nil && !savingDevice
+    }
+    var canSendPreview: Bool {
+        guard let state, state.authorized, state.usb, canType(in: state), state.stage == 0 else {
+            return false
+        }
+        return !isWorking && micRequest == nil && !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private func canType(in state: WireStatus) -> Bool {
+        guard let position = state.position else { return false }
+        return position == .center || BoardKey.allCases.contains {
+            bindings?.action(position, $0, state: state) == .voice
+        }
+    }
+
+    let radio = Radio()
+    private var recorder: Recording?, micRequest: UUID?, recordingLimit: DispatchWorkItem?
+    private var cancelInference: SpeechCancellation?
+    private var inference: UUID?, inferenceJob: UInt32?, handledJob: UInt32?
+    private var cancellationStatus: UInt32?
+    private let prefs = UserDefaults.standard
+    private var readyToSave = false
+    private var configured: Bool?
+    private var lastOutcome: UInt32?
+    private var linkEpoch = UUID()
+
+    init(startRadio: Bool = true) {
+        let defaults = VoiceSettings.defaults()
+        let offlineEngine: VoiceSettings.Engine = (prefs.object(forKey: "appleSpeech") as? Bool ?? true)
+            ? .appleLocal : .whisper
+        settings = VoiceSettings(executable: prefs.string(forKey: "whisperCLI") ?? defaults.executable,
+                                 model: prefs.string(forKey: "whisperModel") ?? defaults.model,
+                                 language: offlineEngine.preferredLanguage(prefs),
+                                 vocabulary: prefs.string(forKey: "vocabulary") ?? defaults.vocabulary,
+                                 rtlEDAHints: prefs.bool(forKey: "rtlEDAHints"),
+                                 automaticPunctuation: prefs.object(forKey: "automaticPunctuation") as? Bool ?? true,
+                                 supplementChinesePunctuation: prefs.bool(forKey: "supplementChinesePunctuation"),
+                                 engine: offlineEngine)
+        direct = prefs.bool(forKey: "direct")
+        commit = prefs.object(forKey: "recordingKeySubmit") as? Bool ?? true
+        gap = prefs.object(forKey: "gap") as? Bool ?? true
+        strategy = UInt8(clamping: min(max(prefs.integer(forKey: "strategy"),0),2))
+        typingPace = TypingPace.restored(prefs)
+        readyToSave = true
+        radio.onMessage = { [weak self] message in
+            if let self, self.link != message { self.link = message }
+        }
+        radio.onStatus = { [weak self] in self?.refresh($0) }
+        radio.onLights = { [weak self] in self?.refreshLights($0) }
+        radio.onLightsMessage = { [weak self] message in
+            if let self, self.lightsMessage != message { self.lightsMessage = message }
+        }
+        radio.onBindings = { [weak self] in self?.refreshBindings($0) }
+        radio.onBindingsUnavailable = { [weak self] value in
+            if let self, self.bindingsUnavailable != value { self.bindingsUnavailable = value }
+        }
+        if startRadio { radio.start() }
+    }
+    private func save() {
+        guard readyToSave else { return }
+        prefs.set(settings.executable, forKey: "whisperCLI"); prefs.set(settings.model, forKey: "whisperModel")
+        prefs.set(settings.language.rawValue, forKey: settings.engine.languagePreferenceKey)
+        prefs.set(settings.vocabulary, forKey: "vocabulary")
+        prefs.set(settings.rtlEDAHints, forKey: "rtlEDAHints")
+        prefs.set(settings.automaticPunctuation, forKey: "automaticPunctuation")
+        prefs.set(settings.supplementChinesePunctuation, forKey: "supplementChinesePunctuation")
+        if !settings.engine.allowsNetwork { prefs.set(settings.engine.usesApple, forKey: "appleSpeech") }
+        prefs.set(direct, forKey: "direct"); prefs.set(gap, forKey: "gap")
+        prefs.set(commit, forKey: "recordingKeySubmit")
+        prefs.set(Int(strategy), forKey: "strategy"); prefs.set(Int(typingPace.rawValue), forKey: "typingPace")
+    }
+    func shutdown() {
+        cancelInference?.cancel(); recordingLimit?.cancel()
+        recorder?.recorder.stop(); recorder = nil; radio.shutdown()
+    }
+    func selectEngine(_ engine: VoiceSettings.Engine) {
+        guard settings.engine != engine else { return }
+        var next = settings
+        next.engine = engine
+        next.language = engine.preferredLanguage(prefs)
+        settings = next
+    }
+    func changeDeviceMode(_ mode: DeviceVoiceMode) {
+        if state?.preferredMode != mode.rawValue { writeDeviceSetting(Wire.setVoiceMode(mode)) }
+    }
+    func changeKey1(_ action: DeviceKey1) {
+        if state?.key1Action != action { writeDeviceSetting(Wire.setKey1(action)) }
+    }
+    var displayedPalette: LightPalette { paletteDraft ?? lights?.palette ?? .defaults }
+    var displayedBindings: DeviceBindings { bindingsDraft ?? bindings ?? .defaults }
+    func editBinding(_ position: BoardPosition, _ key: BoardKey, _ entry: DeviceBindings.Entry) {
+        guard let bindings, !savingDevice else { return }
+        var next = displayedBindings
+        next[position, key] = entry
+        let draft: DeviceBindings? = next == bindings ? nil : next
+        if draft != bindingsDraft { bindingsDraft = draft }
+        if !deviceNotice.isEmpty { deviceNotice = "" }
+    }
+    func discardBindingEdits() {
+        if bindingsDraft != nil { bindingsDraft = nil }
+        if !deviceNotice.isEmpty { deviceNotice = "" }
+    }
+    func saveBindings() {
+        if bindings != nil, let draft = bindingsDraft { writeDeviceSetting(draft.frame, refresh: .bindings) }
+    }
+    private func refreshBindings(_ next: DeviceBindings?) {
+        if bindings != next { bindings = next }
+        if bindingsDraft != nil && (next == nil || next == bindingsDraft) { bindingsDraft = nil }
+    }
+    func editColor(_ role: LightRole, _ color: LightColor) {
+        guard let lights, !savingDevice else { return }
+        var changed = displayedPalette
+        changed[role] = color
+        let next: LightPalette? = changed == lights.palette ? nil : changed
+        if paletteDraft != next { paletteDraft = next }
+        if !deviceNotice.isEmpty { deviceNotice = "" }
+    }
+    func restoreDefaultLights(for roles: [LightRole]) {
+        guard let lights, !savingDevice else { return }
+        var changed = displayedPalette
+        for role in roles { changed[role] = LightPalette.defaults[role] }
+        let next: LightPalette? = lights.palette == changed ? nil : changed
+        if paletteDraft != next { paletteDraft = next }
+        if !deviceNotice.isEmpty { deviceNotice = "" }
+    }
+    func discardLightEdits() {
+        if paletteDraft != nil { paletteDraft = nil }
+        if !deviceNotice.isEmpty { deviceNotice = "" }
+    }
+    func saveLights() {
+        guard lights != nil, let paletteDraft else { return }
+        writeDeviceSetting(paletteDraft.frame, refresh: .lights)
+    }
+    private func refreshLights(_ value: DeviceLights?) {
+        if lights != value { lights = value }
+        if let saved = value?.palette, saved == paletteDraft { paletteDraft = nil }
+    }
+    private enum SettingReadback { case lights, bindings }
+    private func writeDeviceSetting(_ frame: Data, refresh: SettingReadback? = nil) {
+        guard canConfigureDevice, !radio.busy else {
+            deviceNotice = "请等设备空闲并松开按键后再试。"
+            return
+        }
+        savingDevice = true
+        deviceNotice = "正在保存到 DualKey…"
+        if !radio.send([frame], finished: { [weak self] result in
+            guard let self else { return }
+            self.savingDevice = false
+            if result == 0 {
+                self.deviceNotice = "已保存到 DualKey"
+                if refresh == .lights { self.radio.requestLightsRefresh() }
+                if refresh == .bindings { self.radio.requestBindingsRefresh() }
+            } else if result == 3 {
+                self.deviceNotice = "请等设备空闲并松开按键后再试。"
+            } else if result == 7 {
+                self.deviceNotice = "未收到保存确认；请重连后核对设备设置。"
+            } else {
+                self.deviceNotice = Wire.describe(result)
+            }
+        }) {
+            savingDevice = false
+            deviceNotice = "蓝牙忙，请稍后重试。"
+        }
+    }
+    func recordFromUI() {
+        if recorder != nil { stop(allowSend: false) } else { start(job: nil) }
+    }
+    func testAppleSample() {
+        guard settings.engine.allowsNetwork, !isWorking, micRequest == nil else { return }
+        guard let audio = Bundle.main.url(forResource: "apple-speech-sample", withExtension: "wav") else {
+            notice = "未找到随 App 提供的真人测试录音。"
+            return
+        }
+        let config = settings, request = UUID()
+        recognizing = true; inference = request
+        notice = "正在检查 Apple 语音识别权限…"
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self, self.inference == request else { return }
+                guard status == .authorized else {
+                    self.inference = nil; self.recognizing = false
+                    self.notice = "请在系统设置 → 隐私与安全性中允许语音识别。"
+                    return
+                }
+                self.transcribe(audio, config: config, route: nil)
+            }
+        }
+    }
+    func sendPreview() {
+        guard canSendPreview else { return }
+        send(text: preview, job: nil)
+    }
+    func cancel() {
+        cancelInference?.cancel(); cancelInference = nil
+        micRequest = nil; inference = nil; inferenceJob = nil; recognizing = false
+        recordingLimit?.cancel(); recorder?.recorder.stop(); recorder = nil; recording = false
+        radio.cancel(); notice = "已请求停止。已打进目标的文字需要手动检查。"
+    }
+
+    private func start(job: UInt32?) {
+        if isWorking || micRequest != nil || (job != nil && radio.busy) {
+            if !isWorking && micRequest == nil {
+                notice = "蓝牙还在处理上一条指令，请再试一次录音。"
+            }
+            if let job { skip(job, failed: true) }; return
+        }
+        let config = settings
+        do { try config.validate() } catch {
+            notice = error.localizedDescription; if let job { skip(job, failed: true) }; return
+        }
+        let request = UUID(); micRequest = request
+        let begin: (Bool) -> Void = { [weak self] allowed in
+            guard let self, self.micRequest == request else { return }
+            self.micRequest = nil
+            if let job, !(self.state?.job == job && self.state?.stage == 1) {
+                if self.state?.job == job { self.skip(job, failed: true) }
+                return
+            }
+            guard allowed else {
+                self.notice = "请在系统设置 → 隐私与安全性 → 麦克风允许 DualKey Voice。"
+                if let job { self.skip(job, failed: true) }; return
+            }
+            do {
+                let session = try Recording(job: job, settings: config)
+                guard session.recorder.prepareToRecord(), session.recorder.record() else {
+                    throw WireError.message("麦克风录音未启动")
+                }
+                self.recorder = session; self.recording = true; self.notice = "正在录音…"
+                if let job {
+                    let accepted = self.radio.send([Wire.op(4, job)]) { [weak self] result in
+                        guard result != 0, self?.recorder?.job == job else { return }
+                        self?.stop(allowSend: false)
+                    }
+                    if !accepted { self.stop(allowSend: false) }
+                }
+                let limit = DispatchWorkItem { [weak self, weak session] in
+                    guard let self, let session, self.recorder === session else { return }
+                    self.stop(allowSend: false)
+                }
+                self.recordingLimit = limit
+                DispatchQueue.main.asyncAfter(deadline: .now()+110, execute: limit)
+            } catch {
+                self.notice = error.localizedDescription
+                if let job { self.skip(job, failed: true) }
+            }
+        }
+        func checkMic() {
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized: begin(true)
+            case .notDetermined: AVCaptureDevice.requestAccess(for: .audio) { allowed in DispatchQueue.main.async { begin(allowed) } }
+            default: begin(false)
+            }
+        }
+        if config.engine.usesApple && SFSpeechRecognizer.authorizationStatus() != .authorized {
+            SFSpeechRecognizer.requestAuthorization { [weak self] status in DispatchQueue.main.async {
+                guard let self, self.micRequest == request else { return }
+                if status == .authorized { checkMic() }
+                else {
+                    self.micRequest = nil; self.notice = "请在系统设置 → 隐私与安全性中允许语音识别。"
+                    if let job { self.skip(job, failed: true) }
+                }
+            } }
+        } else { checkMic() }
+    }
+    private func stop(allowSend: Bool) {
+        guard let session = recorder else { return }
+        recorder = nil; recording = false; recordingLimit?.cancel()
+        session.recorder.stop()
+        let route = allowSend && !session.settings.engine.allowsNetwork ? session.job : nil
+        if route == nil, let job = session.job { skip(job, failed: false) }
+        transcribe(session.file, config: session.settings, route: route, recording: session)
+    }
+    private func transcribe(_ audio: URL, config: VoiceSettings, route: UInt32?, recording: Recording? = nil) {
+        let task = UUID(), epoch = linkEpoch
+        let cancellation = SpeechCancellation(); cancelInference = cancellation
+        recognizing = true; inference = task; inferenceJob = route
+        notice = config.engine.progress
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = withExtendedLifetime(recording) {
+                Result { try Speech.recognize(audio, settings: config, cancellation: cancellation) }
+            }
+            DispatchQueue.main.async {
+                guard let self, self.inference == task else { return }
+                self.cancelInference = nil; self.inference = nil; self.inferenceJob = nil; self.recognizing = false
+                switch result {
+                case .success(let text):
+                    self.preview = text
+                    if let route, self.linkEpoch == epoch, self.state?.job == route, self.state?.stage == 3 {
+                        if self.direct { self.send(text: text, job: route) }
+                        else {
+                            self.skip(route, failed: false)
+                            self.notice = "识别完成。可编辑后手动发送。"
+                        }
+                    } else if config.engine.allowsNetwork {
+                        self.notice = "Apple 识别完成（允许联网），结果已留在预览。"
+                    } else { self.notice = "识别完成，文字已留在预览。" }
+                case .failure(let error):
+                    self.notice = error.localizedDescription
+                    if let route, self.linkEpoch == epoch { self.skip(route, failed: true) }
+                }
+            }
+        }
+    }
+    private func skip(_ job: UInt32, failed: Bool) {
+        guard state?.job == job, state?.authorized == true else { return }
+        let frame = Wire.op(5, job)+Data([failed ? 1 : 0])
+        if !radio.send([frame], finished: { _ in }) { cancellationStatus = job }
+    }
+    private func send(text: String, job: UInt32?) {
+        guard let state, state.authorized, state.usb, canType(in: state),
+              !radio.busy, sending == nil, state.stage == (job == nil ? 0 : 3), job == nil || job == state.job else {
+            notice = "设备暂不能打字。请检查 USB、蓝牙和拨档；文字保留在预览。"
+            if let job { skip(job, failed: true) }; return
+        }
+        let id = job ?? radio.manualID()
+        let prepared = Wire.normalize(text)
+        do {
+            // The board's draft flag means it has output previous dictation, not that ETX acknowledged the text.
+            let frames = try Wire.frames((gap && state.draft && !prepared.isEmpty ? " " : "") + prepared,
+                                         job: id, strategy: strategy,
+                                         speed: typingPace.wireValue(supportsFastUnicode: radio.supportsFastUnicode))
+            sending = id; notice = "正在把文字发给 DualKey…"
+            if !radio.send(frames, finished: { [weak self] result in
+                guard let self, result != 0 else { return }
+                self.sending = nil; self.notice = Wire.describe(result)
+                if let job { self.skip(job, failed: true) }
+            }) { sending = nil; notice = "蓝牙忙，请稍后重试。" }
+        } catch {
+            notice = error.localizedDescription
+            if let job { skip(job, failed: true) }
+        }
+    }
+    private func refresh(_ s: WireStatus?) {
+        if let s {
+            if state?.hasSamePresentation(as: s) != true { state = s }
+        } else if state != nil { state = nil }
+        guard let s, s.authorized else {
+            if paletteDraft != nil { paletteDraft = nil }
+            configured = nil; handledJob = nil; cancellationStatus = nil; lastOutcome = nil; linkEpoch = UUID()
+            if let id = recorder?.job, id != 0 { stop(allowSend: false) }
+            if sending != nil { sending = nil; notice = "连接中断，请检查目标应用；没有重发。" }
+            return
+        }
+        if let job = cancellationStatus, !radio.busy {
+            cancellationStatus = nil; skip(job, failed: true); return
+        }
+        if let job = recorder?.job, s.job != job { stop(allowSend: false) }
+        if s.stage == 5, let sending, s.job == sending, notice != "DualKey 正在打字…" {
+            notice = "DualKey 正在打字…"
+        }
+        // A heartbeat or palette read may be finishing when the physical key is
+        // pressed. Leave the request pending for the next ACK/status callback.
+        if s.stage == 1 && handledJob != s.job && !radio.busy {
+            handledJob = s.job; start(job: s.job)
+        } else if s.stage == 3 {
+            if recorder?.job == s.job { stop(allowSend: true) }
+            else if inferenceJob != s.job, sending != s.job, !radio.busy {
+                if micRequest != nil {
+                    notice = "本段在麦克风启动前已结束。等 App 显示「正在录音」后再说。"
+                }
+                micRequest = nil
+                skip(s.job, failed: true)
+            }
+        }
+        if s.lastJob != 0 && s.lastJob != lastOutcome {
+            lastOutcome = s.lastJob
+            if sending == s.lastJob {
+                sending = nil
+                notice = s.result == 0 ? "DualKey 已完成 USB 输出；请查看目标应用。" : Wire.describe(s.result)
+            } else if s.result != 0 && s.result != Wire.recordingSkipped && !recognizing && !recording {
+                // A failed Skip is the board acknowledging our local error; keep the more specific message.
+                notice = Wire.describe(s.result)
+            }
+        }
+        let value = commit && !settings.engine.allowsNetwork
+        if s.stage == 0 && !radio.busy && (configured != value || s.configuredEnter != value) {
+            radio.send([Data([3,0,value ? 1 : 0])]) { [weak self] r in
+                if r == 0 {
+                    self?.configured = value
+                    outputLog.info("Recording-key Enter configuration confirmed: \(value, privacy: .public)")
+                }
+            }
+        }
+    }
+}

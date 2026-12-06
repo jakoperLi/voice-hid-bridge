@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>local.voicehidbridge.bleprobe</string>
+  <key>CFBundleExecutable</key>
+  <string>dualkey-ble-probe</string>
+  <key>CFBundleName</key>
+  <string>DualKey BLE Probe</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>与 DualKey 交换一条内置测试文本并核对接收结果。</string>
+</dict>
+</plist>

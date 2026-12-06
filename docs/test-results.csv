@@ -1,0 +1,46 @@
+case,date,board_revision,firmware_sha256,etx_browser,centos,application,ime_framework,ime_state,layout,down_ms,up_ms,gap_ms,repetitions,result,observed,notes
+hardware_identity,2026-12-05,ESP32-S3 v0.2,,,,,,,,,,,,PASS,User identifies DualKey; ESP32-S3 with 8 MB embedded Flash,
+mac_hid_enumeration,2026-12-05,ESP32-S3 v0.2,19024cb3e714d53177b0807e5d857643e205f0d990242bf3f1d8b8d8ab6ad126,,,,,,,,,,,PASS,DualKey C147 HID Probe; USB Usage Page 0x01 and Usage 0x06,
+mac_first_key2,2026-12-05,ESP32-S3 v0.2,19024cb3e714d53177b0807e5d857643e205f0d990242bf3f1d8b8d8ab6ad126,,,TextEdit,,,,,,,,FAIL,No input; user reported key LEDs were dark,USB HID already enumerated; cause not confirmed
+mac_ascii_hello,2026-12-05,ESP32-S3 v0.2,19024cb3e714d53177b0807e5d857643e205f0d990242bf3f1d8b8d8ab6ad126,,,TextEdit,,,,,,,,PASS,Hello World 123,User pressed Key1 then Key2 after reconnect; two complete samples observed
+mac_hid_enumeration_101,2026-12-05,ESP32-S3 v0.2,22cf4d0bf4894007a28b46bfb401becb251f0c32f4e3cb92ce3fbecf2e41bbfa,,,,,,,,,,,PASS,Keyboard Usage Page 0x01 Usage 0x06; USB firmware version 1.01,Only app region updated and verified
+mac_key2_101,2026-12-05,ESP32-S3 v0.2,22cf4d0bf4894007a28b46bfb401becb251f0c32f4e3cb92ce3fbecf2e41bbfa,,,TextEdit,,,,20,20,20,,PASS,Key2 directly produces input after reboot,No Key1 required
+mac_ascii_initial_101,2026-12-05,ESP32-S3 v0.2,22cf4d0bf4894007a28b46bfb401becb251f0c32f4e3cb92ce3fbecf2e41bbfa,,,TextEdit,,unknown,,20,20,20,,FAIL,HelloWorld123,Both spaces absent in initial input source; ABC comparison passed separately
+mac_ascii_abc_101,2026-12-05,ESP32-S3 v0.2,22cf4d0bf4894007a28b46bfb401becb251f0c32f4e3cb92ce3fbecf2e41bbfa,,,TextEdit,,ABC/English,,20,20,20,,PASS,Hello World 123,User confirmed both spaces after switching to ABC/English
+mac_ble_text_probe,2026-12-05,ESP32-S3 v0.2,945da3d846bafc08c33a8754700331c84750af07edf112db5667e5c55f799d4e,,,DualKey BLE Probe,,,,,,,2,PASS,90 UTF-8 bytes in 9 packets; board CRC32 00E68ED8 on both runs,Independent connections; 2.02 s and 1.97 s including scan and connect; no HID output
+mac_hid_after_ble_restore,2026-12-05,ESP32-S3 v0.2,22cf4d0bf4894007a28b46bfb401becb251f0c32f4e3cb92ce3fbecf2e41bbfa,,,macOS USB HID,,,,,,,1,PASS,Restored USB keyboard firmware 1.01 and verified write; keyboard usage 0x01:0x06,Enumeration confirmed; post-restore typing not repeated
+docker_novnc_gtk_unicode,2026-12-05,,,Mac in-app browser / noVNC 1.3.0,Debian 12 lab; not CentOS,GTK 3 TextView,GtkIMContextSimple,Unicode code point,,,,,1,PASS,Exact U+4E2D confirmed by test UI,Browser automation keys; no physical DualKey
+docker_novnc_vte_unicode,2026-12-05,,,Mac in-app browser / noVNC 1.3.0,Debian 12 lab; not CentOS,VTE 0.70.6 / nano 7.2,GtkIMContextSimple,Unicode code point,,,,,1,PASS,Single visible Chinese character 中,Browser automation keys; no physical DualKey
+etx_hid_enumeration,,,,,,,,,,,,,,NOT_TESTED,,
+no_autosend,,,,,,,,,,,,,,NOT_TESTED,,
+manual_unicode_gui,,,,,,,,,,,,,,NOT_TESTED,,
+manual_unicode_terminal,,,,,,,,,,,,,,NOT_TESTED,,
+ascii_hello,,,,,,,,,,,,,,NOT_TESTED,,
+unicode_single,,,,,,,,,,,,,,NOT_TESTED,,
+unicode_chinese,,,,,,,,,,,,,,NOT_TESTED,,
+hybrid_direct_ime,,,,,,,,,,,,,,NOT_TESTED,,
+hybrid_pinyin_ime,,,,,,,,,,,,,,NOT_TESTED,,
+all_unicode_direct_ime,,,,,,,,,,,,,,NOT_TESTED,,
+all_unicode_pinyin_ime,,,,,,,,,,,,,,NOT_TESTED,,
+ascii_symbols,,,,,,,,,,,,,,NOT_TESTED,,
+stress_numbered,,,,,,,,,,,,,,NOT_TESTED,,
+repeat_20ms,,,,,,,,,,,,,,NOT_TESTED,,
+repeat_10ms,,,,,,,,,,,,,,NOT_TESTED,,
+repeat_5ms,,,,,,,,,,,,,,NOT_TESTED,,
+abort_one_key,,,,,,,,,,,,,,NOT_TESTED,,
+abort_unicode_preedit,,,,,,,,,,,,,,NOT_TESTED,,
+usb_disconnect_no_replay,,,,,,,,,,,,,,NOT_TESTED,,
+explicit_resend_once,,,,,,,,,,,,,,NOT_TESTED,,
+claude_code_unsubmitted,,,,,,,,,,,,,,NOT_TESTED,,
+programming_editor,,,,,,,,,,,,,,NOT_TESTED,,
+manual_keys_enter_modifiers,,,,,,,,,,,,,,NOT_TESTED,,
+manual_nkro_transition,,,,,,,,,,,,,,NOT_TESTED,,
+manual_consumer_keys,,,,,,,,,,,,,,NOT_TESTED,,
+held_modifier_start_gate,,,,,,,,,,,,,,NOT_TESTED,,
+unicode_manual_takeover,,,,,,,,,,,,,,NOT_TESTED,,
+abort_fn_f9,,,,,,,,,,,,,,NOT_TESTED,,
+usb_suspend_no_replay,,,,,,,,,,,,,,NOT_TESTED,,
+held_chord_disconnect_no_replay,,,,,,,,,,,,,,NOT_TESTED,,
+mac_hid_voice_200,2026-12-06,ESP32-S3 v0.2,67fefba4b5a90e345a6460d3d08c9de0095630dc2a1e72da14b5e3dd53282fcb,,,macOS USB HID,,,,,,,1,PASS,DualKey C147 Voice Bridge; bcdDevice=0x0200; Usage Page 0x01 Usage 0x06,Four regions flashed and verified; rebooted via watchdog; no BLE pairing or typing performed
+mac_hid_voice_201,2026-12-06,ESP32-S3 v0.2,b898c1d862e7a4adb5afab955c0637c1d157e0db6d53849b3344feab33b9d168,,,macOS USB HID,,,,,,,1,PASS,DualKey C147 Voice Bridge; bcdDevice=0x0201; Usage Page 0x01 Usage 0x06,Four regions flashed and verified; rebooted via watchdog
+c147_left_config_201,2026-12-06,ESP32-S3 v0.2,b898c1d862e7a4adb5afab955c0637c1d157e0db6d53849b3344feab33b9d168,,,macOS USB HID,,,,,,,1,PASS,User confirmed configuration gesture and mode LED colors on left position,Same USB registry instance before and after; BLE pairing not tested

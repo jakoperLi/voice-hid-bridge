@@ -1,0 +1,427 @@
+import AppKit
+import SwiftUI
+
+final class ConsoleRoute: ObservableObject {
+    enum SettingsTab: String, CaseIterable {
+        case keys = "设备", lights = "状态灯", general = "通用"
+    }
+    @Published var settingsOpen = false
+    @Published var settingsTab = SettingsTab.keys
+    @Published var bindingKey = BoardKey.key2
+    @Published var bindingPosition: BoardPosition?
+    @Published var selectedLamp = BoardLamp.mode
+    @Published var modeLightRole: LightRole?
+    @Published var statusLightRole = LightRole.connected
+}
+
+struct ConsoleView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var route: ConsoleRoute
+    let compact: Bool
+    let showWorkspace: () -> Void
+    let chooseFile: (WritableKeyPath<VoiceSettings, String>) -> Void
+    let quit: () -> Void
+
+    @Environment(\.colorScheme) private var appearance
+
+    private var settingsOpen: Bool { route.settingsOpen }
+    private var accent: Color { Color(nsColor: BrandMark.blue) }
+    private var ink: Color { appearance == .dark ? Color(red: 0.65, green: 0.78, blue: 1) : accent }
+    private var card: Color { Color.primary.opacity(appearance == .dark ? 0.075 : 0.045) }
+    private var engineName: String {
+        switch model.settings.engine {
+        case .appleLocal: "Apple 本机"
+        case .appleNetwork: "Apple 联网测试"
+        case .whisper: "Whisper 本机"
+        }
+    }
+
+    private var mode: String {
+        switch model.state?.mode {
+        case 1: "按住说"
+        case 2: "点按录音"
+        case 3:
+            switch model.state?.preferredMode {
+            case 1: "配置档 · 按住说"
+            case 2: "配置档 · 点按录音"
+            default: "配置档"
+            }
+        case 4: "保留档"
+        default: "DualKey"
+        }
+    }
+
+    private var connected: Bool { model.state?.authorized == true }
+    private var usb: Bool { model.state?.usb == true }
+    private var pairing: Bool { model.state?.pairing == true && !connected }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 16).padding(.vertical, 11)
+            Divider()
+            if settingsOpen {
+                settingsPage
+            } else {
+                dictationPage
+            }
+            Divider()
+            footer
+                .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .background {
+            if !compact { Color(nsColor: .windowBackgroundColor) }
+        }
+        .tint(accent)
+    }
+
+    private var header: some View {
+        HStack(spacing: 9) {
+            if settingsOpen {
+                iconButton("返回听写", symbol: "chevron.left") { route.settingsOpen = false }
+            } else {
+                Image(nsImage: BrandMark.image(size: 36))
+                    .frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(settingsOpen ? "设置" : "DualKey Voice")
+                    .font(.system(size: 17, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(settingsOpen ? "DualKey Voice" : "听写工作台")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            if settingsOpen {
+                Button("完成") { route.settingsOpen = false }
+                    .buttonStyle(.bordered).controlSize(.small)
+            } else {
+                iconButton("设置", symbol: "gearshape") { route.settingsOpen = true }
+            }
+        }
+        .frame(minHeight: 36)
+    }
+
+    private var connectionCard: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(nsImage: BrandMark.image(size: 32))
+                .opacity(connected || pairing ? 1 : 0.58)
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(connected ? "\(mode) · USB \(usb ? "就绪" : "离线")" : pairing ? "可配对" : "DualKey 未连接")
+                    .font(.subheadline.weight(.semibold))
+                Text(model.link)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let lights = model.lights {
+                HStack(spacing: 5) {
+                    LampDot(color: lights.mode.color)
+                    LampDot(color: lights.status.color)
+                }
+                .accessibilityLabel("模式灯：\(lights.mode.label)；状态灯：\(lights.status.label)")
+                .help("模式灯：\(lights.mode.label)；状态灯：\(lights.status.label)")
+            }
+            if pairing {
+                Button("配对此设备", action: model.radio.pair)
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+            } else if !connected {
+                iconButton("重新连接 DualKey", symbol: "arrow.clockwise", action: model.radio.reconnect)
+            }
+        }
+        .padding(10)
+        .background(card, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var dictationPage: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            connectionCard
+            previewEditor
+            HStack(spacing: 8) {
+                Button(action: model.recordFromUI) {
+                    Label(model.recording ? "停录并预览" : "录音", systemImage: model.recording ? "stop.fill" : "mic.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(model.recording ? .red : accent)
+                .disabled(model.recognizing || model.sending != nil)
+                if model.isWorking {
+                    Button("取消", action: model.cancel).buttonStyle(.bordered)
+                }
+                Spacer(minLength: 4)
+                Button(action: model.sendPreview) {
+                    Label("打字 · 不回车", systemImage: "paperplane")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!model.canSendPreview)
+                .help("通过 DualKey 把预览文字打到目标应用。")
+            }
+            .controlSize(.large)
+            if model.settings.engine.allowsNetwork {
+                HStack(alignment: .center, spacing: 8) {
+                    Label("联网测试仅保留预览", systemImage: "network")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button("用真人样本测试", action: model.testAppleSample)
+                        .buttonStyle(.bordered).controlSize(.small).disabled(model.isWorking)
+                }
+            }
+            activity
+        }
+        .padding(16)
+        .frame(maxHeight: .infinity)
+    }
+
+    private var previewEditor: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text("听写预览").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                if !model.preview.isEmpty {
+                    Text("\(model.preview.count) 字符")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Text(engineName)
+                    .font(.caption2.weight(.medium)).foregroundStyle(ink)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(ink.opacity(0.10), in: Capsule())
+            }
+            TextEditor(text: $model.preview)
+                .font(.system(size: 15))
+                .scrollContentBackground(.hidden)
+                .padding(7)
+                .frame(minHeight: compact ? 76 : 108, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor).opacity(0.76), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(alignment: .topLeading) {
+                    if model.preview.isEmpty {
+                        Text("录音结束后，文字会出现在这里。\n可以先修改，再发送。")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .padding(.top, 13).padding(.horizontal, 13)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary).allowsHitTesting(false) }
+                .accessibilityLabel("听写预览")
+            if !model.preview.isEmpty {
+                let marks = SpeechPunctuation.counts(in: model.preview)
+                Text("逗号 \(marks.comma) · 句号 \(marks.period) · 问号 \(marks.question)")
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    .help("预览中已有的标点。输出不会过滤这些字符。")
+            }
+        }
+    }
+
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 7) {
+                if model.recognizing {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                } else {
+                    Image(systemName: model.recording ? "record.circle.fill" : model.sending != nil ? "keyboard" : "info.circle")
+                        .foregroundStyle(model.recording ? Color.red : Color.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(model.notice).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if model.sending != nil, let s = model.state, s.total > 0, s.progress <= s.total {
+                ProgressView(value: Double(s.progress), total: Double(s.total)).accessibilityLabel("打字进度")
+            }
+        }
+    }
+
+    private var settingsPage: some View {
+        VStack(spacing: 0) {
+            Picker("设置页面", selection: $route.settingsTab) {
+                ForEach(ConsoleRoute.SettingsTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            switch route.settingsTab {
+            case .general: generalSettings
+            case .keys:
+                ScrollView {
+                    KeyBindingsView(model: model, route: route, ink: ink)
+                        .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
+                }
+            case .lights:
+                ScrollView {
+                    StatusLightsView(model: model, route: route, ink: ink)
+                        .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
+                }
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private var generalSettings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                section("语音识别", symbol: "waveform") {
+                    Picker("引擎", selection: Binding(get: { model.settings.engine }, set: model.selectEngine)) {
+                        Text("Apple 本机").tag(VoiceSettings.Engine.appleLocal)
+                        Text("Apple 联网测试").tag(VoiceSettings.Engine.appleNetwork)
+                        Text("Whisper 本机").tag(VoiceSettings.Engine.whisper)
+                    }
+                    .disabled(model.recording || model.recognizing)
+                    Picker("语言", selection: $model.settings.language) {
+                        ForEach(VoiceSettings.Language.allCases, id: \.self) { language in
+                            Text(language.label(for: model.settings.engine)).tag(language)
+                        }
+                    }
+                    .disabled(model.recording || model.recognizing)
+                    Toggle("自动标点", isOn: $model.settings.automaticPunctuation)
+                        .disabled(model.recording || model.recognizing)
+                        .help("要求识别引擎生成标点，结果因录音而异。")
+                    if model.settings.engine.usesApple && model.settings.language == .chinese {
+                        Toggle("缺标点时按停顿补逗号和句号", isOn: $model.settings.supplementChinesePunctuation)
+                            .disabled(!model.settings.automaticPunctuation || model.recording || model.recognizing)
+                            .help("仅用于 Apple 中文。逗号需要识别返回停顿时间；测试引擎原始准确率时可关闭。")
+                    }
+                    if model.settings.engine == .whisper {
+                        Text("中文模式按简体中文转写，可混说英文术语；整段只说英文时选「纯英文」。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if model.settings.engine.allowsNetwork {
+                        Text("录音可能由 Apple 服务器处理。联网测试不使用词表；实体键只生成预览，退出 App 后恢复离线引擎。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Toggle("RTL / EDA 专业词表", isOn: $model.settings.rtlEDAHints)
+                        TextField("自定义词汇（逗号分隔）", text: $model.settings.vocabulary)
+                            .accessibilityLabel("自定义词汇，逗号分隔")
+                    }
+                    if !model.settings.engine.usesApple {
+                        HStack {
+                            TextField("whisper-cli 路径", text: $model.settings.executable)
+                            Button("选择工具") { chooseFile(\.executable) }
+                        }
+                        HStack {
+                            TextField("多语言模型路径", text: $model.settings.model)
+                            Button("选择模型") { chooseFile(\.model) }
+                        }
+                        HStack(spacing: 8) {
+                            ForEach([("Turbo · 准确率优先", VoiceSettings.accurateModel),
+                                     ("Base · 速度优先", VoiceSettings.fastModel)], id: \.1) { label, file in
+                                let path = VoiceSettings.modelPath(file)
+                                Button(label) { model.settings.model = path }
+                                    .disabled(!FileManager.default.isReadableFile(atPath: path) || model.settings.model == path)
+                            }
+                        }
+                    }
+                }
+                section("USB 打字", symbol: "keyboard") {
+                    Picker("输入编码", selection: $model.strategy) {
+                        Text("仅 ASCII").tag(UInt8(0))
+                        Text("中英混合（Ctrl+Shift+U）").tag(UInt8(1))
+                        Text("全部使用 Unicode 码位").tag(UInt8(2))
+                    }
+                    Picker("按键速度", selection: $model.typingPace) {
+                        ForEach(TypingPace.allCases, id: \.self) { pace in Text(pace.label).tag(pace) }
+                    }
+                    if model.typingPace == .automatic, model.state?.authorized == true {
+                        Text(model.radio.supportsFastUnicode ? "当前使用中文快档。若目标漏字，可改用 5 ms 或兼容档。"
+                                                            : "当前固件使用 5 ms。升级固件后可使用中文快档。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Toggle("多段听写之间加空格", isOn: $model.gap)
+                }
+                section("连接", symbol: "link") {
+                    Button("重新连接 DualKey", action: model.radio.reconnect)
+                        .buttonStyle(.bordered).disabled(model.isWorking)
+                    Text("重新连接会保留配对记录。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func section<Content: View>(_ title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: symbol)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(ink)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .background(card, in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if settingsOpen {
+                Text(settingsFootnote)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if route.settingsTab == .lights && model.lights != nil {
+                    Button("撤销", action: model.discardLightEdits)
+                        .buttonStyle(.borderless).controlSize(.small)
+                        .disabled(model.savingDevice || model.paletteDraft == nil)
+                    Button("保存配色", action: model.saveLights)
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .disabled(!model.canConfigureDevice || model.paletteDraft == nil)
+                        .help("保存到 DualKey")
+                } else if route.settingsTab == .keys && model.bindings != nil {
+                    if model.bindingsDraft != nil {
+                        Button("撤销", action: model.discardBindingEdits)
+                            .buttonStyle(.borderless).controlSize(.small)
+                            .disabled(model.savingDevice)
+                        Button("保存到 DualKey", action: model.saveBindings)
+                            .buttonStyle(.borderedProminent).controlSize(.small)
+                            .disabled(!model.canConfigureDevice)
+                    }
+                } else if model.bindingsDraft != nil {
+                    Button("查看配置草稿") { route.settingsTab = .keys }
+                        .buttonStyle(.borderless).controlSize(.small)
+                } else if model.paletteDraft != nil {
+                    Button("查看配色草稿") { route.settingsTab = .lights }
+                        .buttonStyle(.borderless).controlSize(.small)
+                }
+            } else {
+                if compact {
+                    Button(action: showWorkspace) {
+                        Label("展开工作台", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.borderless).font(.caption)
+                }
+                Spacer(minLength: 4)
+                iconButton("退出 DualKey Voice", symbol: "power", action: quit)
+                    .disabled(model.isWorking || model.savingDevice)
+                    .help(model.isWorking || model.savingDevice ? "请先结束当前操作" : "退出 DualKey Voice")
+            }
+        }
+        .frame(minHeight: 24)
+    }
+
+    private var settingsFootnote: String {
+        switch route.settingsTab {
+        case .keys:
+            if !model.deviceNotice.isEmpty { model.deviceNotice }
+            else if model.bindingsDraft != nil { model.canConfigureDevice ? "动作与颜色一起保存" : "设备空闲时可保存" }
+            else if model.bindings != nil { "每个拨档有独立的按键配置" }
+            else { connected ? "当前为旧版配置" : "等待 DualKey 连接" }
+        case .lights:
+            if !model.deviceNotice.isEmpty { model.deviceNotice }
+            else if model.paletteDraft != nil { model.canConfigureDevice ? "预览中 · 等待保存" : "设备空闲时可保存" }
+            else { model.lights == nil ? "等待读取板上配色" : "保存后更新实物灯色" }
+        case .general: "通用设置自动保存"
+        }
+    }
+
+    private func iconButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title).help(title)
+    }
+}

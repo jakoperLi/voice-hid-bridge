@@ -1,0 +1,49 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      firmware:
+        description: Also compile all three C147 firmware targets
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  mac-and-protocol:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build and sign the macOS app
+        run: bash scripts/build-voice-mac.sh
+      - name: Run firmware simulation and Mac protocol tests
+        run: bash scripts/test-dualkey-voice.sh
+      - name: Run diagnostic regressions
+        run: |
+          bash scripts/test.sh
+          bash scripts/test-ble-probe.sh
+          python3 scripts/prepare_esp_keyboard.py --offline
+
+  c147-firmware:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.firmware }}
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Arduino tools
+        run: bash scripts/setup.sh
+      - name: Compile C147 firmware
+        run: |
+          export DUALKEY_ARTIFACTS_DIR="$RUNNER_TEMP/c147-firmware"
+          bash scripts/build-dualkey-voice.sh
+          bash scripts/build-dualkey.sh
+          bash scripts/build-ble-probe.sh
