@@ -100,7 +100,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     private var excluded: UUID?
     func findOtherKeyboard() {
-        excluded = peripheral?.identifier ?? remembered
+        excluded = sessionAuthorized ? peripheral?.identifier : remembered
         tryRemembered = false; allowOtherDevices = true
         retryAfter = 0; nextConnectedLookup = 0
         if peripheral != nil { disconnect("正在搜索其他键盘…") }
@@ -150,9 +150,16 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         send([Wire.probeFastTyping]) { [weak self] code in
             guard let self, self.status?.authorized == true else { return }
             self.supportsFastUnicode = code == 0
-            self.sessionAuthorized = true
-            connectionLog.info("DualKey session authorized; fast Unicode \(self.supportsFastUnicode, privacy: .public)")
-            self.onMessage(message)
+            if self.status?.isESPKeyboard == true {
+                self.send([Data([20, 0])]) { [weak self] result in
+                    guard let self, self.status?.authorized == true else { return }
+                    self.sessionAuthorized = true
+                    self.onMessage(result == 0 ? message : "S3 已连接 · 旧固件仅支持手动发送")
+                }
+            } else {
+                self.sessionAuthorized = true
+                self.onMessage(message)
+            }
         }
     }
     func manualID() -> UInt32 { manual &+= 1; return manual }
@@ -207,7 +214,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         }
         if !central.isScanning {
             onMessage(saved != nil && !allowOtherDevices
-                ? "正在重连已配对的 DualKey。请保持设备供电。"
+                ? "正在重连上次的键盘。换设备请点「搜索其他键盘」。"
                 : "首次配对请按住 2 秒后松开。DualKey 用左档 Key2，ESP-KeyBoard 用 Fn 和左右 Shift。")
             central.scanForPeripherals(withServices: [serviceID])
         }
@@ -374,7 +381,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManager(_ manager: CBCentralManager, didDiscover device: CBPeripheral,
                         advertisementData: [String: Any], rssi: NSNumber) {
         guard device.identifier != excluded else { return }
-        guard remembered == nil || allowOtherDevices || remembered == device.identifier else { return }
+        if let saved = remembered, !allowOtherDevices, saved != device.identifier {
+            if peripheral == nil { onMessage("发现另一台语音键盘，点「搜索其他键盘」切换。") }
+            return
+        }
         connect(device)
     }
     func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral) {

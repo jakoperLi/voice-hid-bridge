@@ -1,6 +1,6 @@
 # DualKey Voice：Mac App 与合版固件
 
-适用板卡：M5Stack Chain DualKey C147（ESP32-S3，8 MB）。当前版本为 App `1.22` + 固件 `2.09`。自定义快捷键需要 App 1.19 或更高版本及固件 2.09。在线转写只需更新 App。
+适用板卡：M5Stack Chain DualKey C147（ESP32-S3，8 MB）。当前版本为 App `1.23` + 固件 `2.09`。自定义快捷键需要 App 1.19 或更高版本及固件 2.09。在线转写只需更新 App。
 
 ## 先在 Mac 或 Docker 试用
 
@@ -8,7 +8,7 @@
 
 ```sh
 bash scripts/build-voice-mac.sh
-open 'build/DualKey Voice 1.22.app'
+open 'build/DualKey Voice 1.23.app'
 ```
 
 App 支持 Apple Silicon、macOS 14 或更新版本。首次使用，根据系统提示授权蓝牙；在 App 点「录音」设置麦克风和语音识别权限。这个按钮停录后只更新预览，不会自动打字。

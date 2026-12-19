@@ -21,7 +21,7 @@
 | 最终接收文字的应用 | 现有输入方式 |
 | --- | --- |
 | ETX 或本地 Linux 的兼容编辑器 | 使用「中英混合」。先以普通键盘验证 `Ctrl+Shift+U`。如果 Mac 或 Windows 上只开了远程桌面浏览器，按最终接收文字的远程应用选策略。 |
-| 本机 macOS 应用 | USB 键盘可用「仅 ASCII」；Linux Unicode 编码不适用于 Mac 编辑器。 |
+| 本机 macOS 应用 | S3 新固件配合 App 1.23 可选 macOS 模式，目标输入源需为 Unicode Hex Input（实测待确认）。DualKey 仍用仅 ASCII。 |
 | 本机 Windows 应用 | 目前 USB 模式只验证可按 US 布局生成 ASCII 键盘报告；没有 Windows 的通用中文输入策略。个别应用的码位快捷键不能当作系统级方案。 |
 
 ## Unicode 的适用范围

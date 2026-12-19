@@ -10,7 +10,7 @@ private let outputLog = Logger(subsystem: "local.voicehidbridge.dualkeyvoice", c
 final class AppModel: ObservableObject {
     @Published var preview = ""
     @Published var link = "正在初始化蓝牙"
-    @Published var notice = "点「录音」或使用 DualKey 开始。"
+    @Published var notice = "点「录音」或使用键盘录音键开始。"
     @Published var state: WireStatus?
     @Published private(set) var lights: DeviceLights?
     @Published private(set) var lightsMessage = ""
@@ -34,7 +34,17 @@ final class AppModel: ObservableObject {
     @Published var direct = false { didSet { save() } }
     @Published var commit = true { didSet { save() } }
     @Published var gap = true { didSet { save() } }
-    @Published var strategy: UInt8 = 0 { didSet { save() } }
+    @Published private var dualKeyStrategy: UInt8 = 0 { didSet { save() } }
+    @Published private var s3Strategy: UInt8 = 0 { didSet { save() } }
+    private var encodingSwitch = S3EncodingSwitch()
+    var strategy: UInt8 {
+        get { state?.isESPKeyboard == true ? s3Strategy : dualKeyStrategy }
+        set {
+            if state?.isESPKeyboard == true { s3Strategy = newValue }
+            else { dualKeyStrategy = newValue }
+        }
+    }
+    var encodingName: String { strategy == 0 ? "仅 ASCII" : strategy == 1 ? "中英混合" : strategy == 3 ? "macOS 十六进制" : "全部码位" }
     @Published var typingPace: TypingPace = .automatic { didSet { save() } }
 
     var isWorking: Bool { recording || recognizing || sending != nil }
@@ -83,7 +93,8 @@ final class AppModel: ObservableObject {
         direct = prefs.bool(forKey: "direct")
         commit = prefs.object(forKey: "recordingKeySubmit") as? Bool ?? true
         gap = prefs.object(forKey: "gap") as? Bool ?? true
-        strategy = UInt8(clamping: min(max(prefs.integer(forKey: "strategy"),0),2))
+        dualKeyStrategy = UInt8(clamping: min(max(prefs.integer(forKey: "strategy"),0),2))
+        s3Strategy = prefs.object(forKey: "s3Strategy") == nil ? dualKeyStrategy : UInt8(clamping: min(max(prefs.integer(forKey: "s3Strategy"),0),3))
         typingPace = TypingPace.restored(prefs)
         readyToSave = true
         radio.onMessage = { [weak self] message in
@@ -112,7 +123,8 @@ final class AppModel: ObservableObject {
         if !settings.engine.allowsNetwork { prefs.set(settings.engine.usesApple, forKey: "appleSpeech") }
         prefs.set(direct, forKey: "direct"); prefs.set(gap, forKey: "gap")
         prefs.set(commit, forKey: "recordingKeySubmit")
-        prefs.set(Int(strategy), forKey: "strategy"); prefs.set(Int(typingPace.rawValue), forKey: "typingPace")
+        prefs.set(Int(s3Strategy), forKey: "s3Strategy")
+        prefs.set(Int(dualKeyStrategy), forKey: "strategy"); prefs.set(Int(typingPace.rawValue), forKey: "typingPace")
     }
     func shutdown() {
         cancelInference?.cancel(); recordingLimit?.cancel()
@@ -379,7 +391,7 @@ final class AppModel: ObservableObject {
                 case .success(let text):
                     self.preview = text
                     if let route, self.linkEpoch == epoch, self.state?.job == route, self.state?.stage == 3 {
-                        if self.direct { self.send(text: text, job: route) }
+                        if self.direct || self.state?.s3SwitchCount != nil { self.send(text: text, job: route) }
                         else {
                             self.skip(route, failed: false)
                             self.notice = "识别完成。可编辑后手动发送。"
@@ -405,6 +417,11 @@ final class AppModel: ObservableObject {
             notice = "设备暂不能打字。请检查 USB、蓝牙和拨档；文字保留在预览。"
             if let job { skip(job, failed: true) }; return
         }
+        if strategy == 3 && !state.supportsMacHex {
+            notice = "请先升级 S3 固件，当前键盘不支持 macOS 输入。"
+            if let job { skip(job, failed: true) }
+            return
+        }
         let id = job ?? radio.manualID()
         let prepared = Wire.normalize(text)
         do {
@@ -427,6 +444,11 @@ final class AppModel: ObservableObject {
         if let s {
             if state?.hasSamePresentation(as: s) != true { state = s }
         } else if state != nil { state = nil }
+        let next = encodingSwitch.update(s, strategy: s3Strategy)
+        if next != s3Strategy {
+            s3Strategy = next
+            notice = "S3 已切换到\(encodingName)，下次发送生效。"
+        }
         guard let s, s.authorized else {
             if paletteDraft != nil { paletteDraft = nil }
             configured = nil; handledJob = nil; cancellationStatus = nil; lastOutcome = nil; linkEpoch = UUID()
@@ -438,8 +460,8 @@ final class AppModel: ObservableObject {
             cancellationStatus = nil; skip(job, failed: true); return
         }
         if let job = recorder?.job, s.job != job { stop(allowSend: false) }
-        if s.stage == 5, let sending, s.job == sending, notice != "DualKey 正在打字…" {
-            notice = "DualKey 正在打字…"
+        if s.stage == 5, let sending, s.job == sending, notice != "键盘正在打字…" {
+            notice = "键盘正在打字…"
         }
         // A heartbeat or palette read may be finishing when the physical key is
         // pressed. Leave the request pending for the next ACK/status callback.

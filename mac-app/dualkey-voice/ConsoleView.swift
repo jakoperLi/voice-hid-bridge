@@ -48,11 +48,15 @@ struct ConsoleView: View {
             default: "配置档"
             }
         case 4: "保留档"
-        case 5: "ESP-KeyBoard"
+        case 5: "S3 · \(model.encodingName)"
         default: "DualKey"
         }
     }
 
+    private var isS3: Bool { model.state?.isESPKeyboard == true }
+    private var activeTab: ConsoleRoute.SettingsTab {
+        isS3 && route.settingsTab == .lights ? .keys : route.settingsTab
+    }
     private var connected: Bool { model.state?.authorized == true }
     private var usb: Bool { model.state?.usb == true }
     private var pairing: Bool { model.state?.pairing == true && !connected }
@@ -90,7 +94,7 @@ struct ConsoleView: View {
                 Text(settingsOpen ? "设置" : "DualKey Voice")
                     .font(.system(size: 17, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(settingsOpen ? "DualKey Voice" : "听写工作台")
+                Text(settingsOpen ? (isS3 ? "ESP-KeyBoard S3" : "DualKey Voice") : "听写工作台")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
@@ -111,14 +115,14 @@ struct ConsoleView: View {
                 .frame(width: 32, height: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(connected ? "\(mode) · USB \(usb ? "就绪" : "离线")" : pairing ? "可配对" : "键盘未连接")
+                Text(connected ? "\(mode) · USB \(usb ? "就绪" : "离线")" : pairing ? (isS3 ? "ESP-KeyBoard · 可配对" : "DualKey · 可配对") : (isS3 ? "已发现 ESP-KeyBoard" : "键盘未连接"))
                     .font(.subheadline.weight(.semibold))
                 Text(model.link)
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let lights = model.lights {
+            if !isS3, let lights = model.lights {
                 HStack(spacing: 5) {
                     LampDot(color: lights.mode.color)
                     LampDot(color: lights.status.color)
@@ -130,7 +134,11 @@ struct ConsoleView: View {
                 Button("配对此设备", action: model.radio.pair)
                     .buttonStyle(.borderedProminent).controlSize(.small)
             } else if !connected {
-                iconButton("重新连接 DualKey", symbol: "arrow.clockwise", action: model.radio.reconnect)
+                if model.state == nil {
+                    Button("搜索其他键盘", action: model.radio.findOtherKeyboard)
+                        .controlSize(.small).disabled(model.isWorking)
+                }
+                iconButton("重新连接键盘", symbol: "arrow.clockwise", action: model.radio.reconnect)
             }
         }
         .padding(10)
@@ -237,31 +245,77 @@ struct ConsoleView: View {
 
     private var settingsPage: some View {
         VStack(spacing: 0) {
-            Picker("设置页面", selection: $route.settingsTab) {
-                ForEach(ConsoleRoute.SettingsTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker("设置页面", selection: Binding(get: { activeTab }, set: { route.settingsTab = $0 })) {
+                Text(isS3 ? "S3 键盘" : "设备").tag(ConsoleRoute.SettingsTab.keys)
+                if !isS3 { Text("状态灯").tag(ConsoleRoute.SettingsTab.lights) }
+                Text("通用").tag(ConsoleRoute.SettingsTab.general)
             }
             .labelsHidden().pickerStyle(.segmented)
             .padding(.horizontal, 16).padding(.vertical, 8)
-            if model.state?.isESPKeyboard == true && route.settingsTab != .general {
-                Text("ESP-KeyBoard 保留原有键位和灯效。可在「通用」选择输入编码和速度，回到听写页预览后点「打字 · 不回车」。按任意实体键中止自动输入。")
-                    .padding()
+            if isS3 && activeTab == .keys {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        section("快捷键", symbol: "command") {
+                            if model.state?.s3SwitchCount != nil {
+                                LabeledContent("按住说话", value: "右 Alt")
+                                Text(model.settings.engine.previewOnly ? "Apple 联网测试仅预览，松开后需手动发送。" : "按住约 0.3 秒，等录音开始后说话。松开自动输入，不回车。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Divider()
+                                LabeledContent("切换编码", value: "Fn + U")
+                                Text("仅 ASCII ↔ 全部码位。中英混合或 macOS 模式下，首次按下切到 ASCII。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Text(connected ? "当前固件仅支持在听写页手动发送，升级 S3 固件可启用快捷键。" : "连接后显示可用的录音和编码快捷键。")
+                            }
+                            Divider()
+                            LabeledContent("配对 · 按住 2 秒", value: "Fn + 左 Shift + 右 Shift")
+                        }
+                        usbSettings
+                        Text("使用 Fn + F1 进入 USB 模式。输入时按任意实体键可中止。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(.horizontal, 16).padding(.bottom, 12)
+                }
             } else {
-            switch route.settingsTab {
-            case .general: generalSettings
-            case .keys:
-                ScrollView {
-                    KeyBindingsView(model: model, route: route, ink: ink)
-                        .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
+                switch activeTab {
+                case .general: generalSettings
+                case .keys:
+                    ScrollView {
+                        KeyBindingsView(model: model, route: route, ink: ink)
+                            .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
+                    }
+                case .lights:
+                    ScrollView {
+                        StatusLightsView(model: model, route: route, ink: ink)
+                            .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
+                    }
                 }
-            case .lights:
-                ScrollView {
-                    StatusLightsView(model: model, route: route, ink: ink)
-                        .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
-                }
-            }
             }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    private var usbSettings: some View {
+        section("USB 打字", symbol: "keyboard") {
+            Picker("输入编码", selection: $model.strategy) {
+                Text("仅 ASCII").tag(UInt8(0))
+                Text("中英混合（Ctrl+Shift+U）").tag(UInt8(1))
+                Text("全部使用 Unicode 码位").tag(UInt8(2))
+                if isS3 { Text("macOS · Unicode 十六进制输入").tag(UInt8(3)) }
+            }
+            if isS3 && model.strategy == 3 {
+                Text(model.state?.supportsMacHex == true ? "先在目标 Mac 切到 Unicode Hex Input。首次使用：系统设置 → 键盘 → 输入法 → 编辑 → ＋，搜索 Unicode。" : "请先升级 S3 固件，当前版本无法发送 macOS 编码。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Picker("按键速度", selection: $model.typingPace) {
+                ForEach(TypingPace.allCases, id: \.self) { pace in Text(pace.label).tag(pace) }
+            }
+            if model.typingPace == .automatic, model.state?.authorized == true {
+                Text(model.radio.supportsFastUnicode ? "当前使用中文快档。若目标漏字，可改用 5 ms 或兼容档。"
+                                                    : "当前固件使用 5 ms。升级固件后可使用中文快档。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Toggle("多段听写之间加空格", isOn: $model.gap)
+        }
     }
 
     private var openAISettings: some View {
@@ -389,22 +443,7 @@ struct ConsoleView: View {
                         }
                     }
                 }
-                section("USB 打字", symbol: "keyboard") {
-                    Picker("输入编码", selection: $model.strategy) {
-                        Text("仅 ASCII").tag(UInt8(0))
-                        Text("中英混合（Ctrl+Shift+U）").tag(UInt8(1))
-                        Text("全部使用 Unicode 码位").tag(UInt8(2))
-                    }
-                    Picker("按键速度", selection: $model.typingPace) {
-                        ForEach(TypingPace.allCases, id: \.self) { pace in Text(pace.label).tag(pace) }
-                    }
-                    if model.typingPace == .automatic, model.state?.authorized == true {
-                        Text(model.radio.supportsFastUnicode ? "当前使用中文快档。若目标漏字，可改用 5 ms 或兼容档。"
-                                                            : "当前固件使用 5 ms。升级固件后可使用中文快档。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Toggle("多段听写之间加空格", isOn: $model.gap)
-                }
+                if !isS3 { usbSettings }
                 section("连接", symbol: "link") {
                     Button("搜索其他键盘", action: model.radio.findOtherKeyboard)
                         .buttonStyle(.bordered).disabled(model.isWorking)
@@ -434,32 +473,34 @@ struct ConsoleView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             if settingsOpen {
-                Text(model.state?.isESPKeyboard == true ? "ESP-KeyBoard · USB 文字输入" : settingsFootnote)
+                Text(isS3 ? "ESP-KeyBoard S3 · \(model.encodingName)" : settingsFootnote)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if route.settingsTab == .lights && model.lights != nil {
-                    Button("撤销", action: model.discardLightEdits)
-                        .buttonStyle(.borderless).controlSize(.small)
-                        .disabled(model.savingDevice || model.paletteDraft == nil)
-                    Button("保存配色", action: model.saveLights)
-                        .buttonStyle(.borderedProminent).controlSize(.small)
-                        .disabled(!model.canConfigureDevice || model.paletteDraft == nil)
-                        .help("保存到 DualKey")
-                } else if route.settingsTab == .keys && model.bindings != nil {
-                    if model.bindingsDraft != nil {
-                        Button("撤销", action: model.discardBindingEdits)
+                if !isS3 {
+                    if route.settingsTab == .lights && model.lights != nil {
+                        Button("撤销", action: model.discardLightEdits)
                             .buttonStyle(.borderless).controlSize(.small)
-                            .disabled(model.savingDevice)
-                        Button("保存到 DualKey", action: model.saveBindings)
+                            .disabled(model.savingDevice || model.paletteDraft == nil)
+                        Button("保存配色", action: model.saveLights)
                             .buttonStyle(.borderedProminent).controlSize(.small)
-                            .disabled(!model.canConfigureDevice || model.bindingsDraft?.canSave != true)
+                            .disabled(!model.canConfigureDevice || model.paletteDraft == nil)
+                            .help("保存到 DualKey")
+                    } else if route.settingsTab == .keys && model.bindings != nil {
+                        if model.bindingsDraft != nil {
+                            Button("撤销", action: model.discardBindingEdits)
+                                .buttonStyle(.borderless).controlSize(.small)
+                                .disabled(model.savingDevice)
+                            Button("保存到 DualKey", action: model.saveBindings)
+                                .buttonStyle(.borderedProminent).controlSize(.small)
+                                .disabled(!model.canConfigureDevice || model.bindingsDraft?.canSave != true)
+                        }
+                    } else if model.bindingsDraft != nil {
+                        Button("查看配置草稿") { route.settingsTab = .keys }
+                            .buttonStyle(.borderless).controlSize(.small)
+                    } else if model.paletteDraft != nil {
+                        Button("查看配色草稿") { route.settingsTab = .lights }
+                            .buttonStyle(.borderless).controlSize(.small)
                     }
-                } else if model.bindingsDraft != nil {
-                    Button("查看配置草稿") { route.settingsTab = .keys }
-                        .buttonStyle(.borderless).controlSize(.small)
-                } else if model.paletteDraft != nil {
-                    Button("查看配色草稿") { route.settingsTab = .lights }
-                        .buttonStyle(.borderless).controlSize(.small)
                 }
             } else {
                 if compact {

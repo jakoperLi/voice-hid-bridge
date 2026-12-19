@@ -13,6 +13,22 @@ struct Output {
 };
 
 int main() {
+  bridge::Shortcuts keys;
+  assert(!keys.update(false,false,true,false,1) && !keys.alt);
+  assert(!keys.update(true,false,true,false,1) && !keys.alt);
+  keys.update(true,false,false,false,0);
+  assert(keys.update(true,true,false,true,2) && keys.u);
+  assert(!keys.update(true,true,false,true,2) && keys.u);
+  assert(!keys.update(true,false,false,true,1) && keys.u);
+  keys.update(true,false,false,false,0);
+  assert(!keys.update(true,false,false,true,1) && !keys.u);
+  assert(!keys.update(true,true,false,true,2) && !keys.u);
+  keys.update(true,false,false,false,0);
+  assert(!keys.update(true,false,true,false,1) && keys.alt);
+  keys.update(true,false,true,false,2);
+  assert(!keys.alt); // A physical chord returns Alt to USB until release.
+  keys.update(true,false,true,false,1);
+  assert(!keys.alt);
   bridge::PairGesture gesture;
   assert(!gesture.update(true,true,true,3,0,1));
   assert(!gesture.update(true,true,false,2,100,1));
@@ -34,7 +50,7 @@ int main() {
     frames.emplace_back(p,line.size()/2);
   }
   assert(frames.size() >= 4);
-  for (int scenario=0; scenario<=7; ++scenario) {
+  for (int scenario=0; scenario<=10; ++scenario) {
     Bridge b;
     Output usb;
     auto tick = [&] { ++usb.clock; b.tick(usb,true,1,false); };
@@ -46,20 +62,30 @@ int main() {
     auto send = [&](Packet p,size_t n) {
       b.receive(p,n,usb.now(),false,[&](const Bridge::Token&){ return saveOK; });
       auto s = b.status(usb.now());
-      assert(s[1]==5 && s[18]==p[1] && !(s[3] & 0xe0));
+      assert(s[1]==5 && s[18]==p[1] && (s[3] & 0xe0)==0x20);
       return s[19];
     };
     Packet auth{voice::Enroll,33,7};
     assert(send(auth,18)==voice::Denied);
     b.scan(0,true,usb.now());
+    assert(b.indicator(usb.now())==0x000064);
+    assert(b.indicator(usb.now()+300)==0);
+    assert(b.indicator(usb.now()+600)==0x000064);
     usb.clock += 60000;
+    assert(b.indicator(usb.now())==0x640000);
+    usb.clock += 2000;
+    assert(b.indicator(usb.now())==Bridge::Original);
     assert(b.expired(usb.now()));
     b.link(false,usb.now()); b.link(true,usb.now());
     assert(send(auth,18)==voice::Denied);
     b.scan(0,true,usb.now());
     assert(send(auth,18)==voice::StorageError && !b.bound);
+    assert(b.indicator(usb.now())==0x640000);
     saveOK = true;
     assert(send(auth,18)==voice::Okay && b.bound);
+    assert(b.indicator(usb.now())==0x006400);
+    usb.clock += 2000;
+    assert(b.indicator(usb.now())==Bridge::Original);
     b.link(false,usb.now()); b.link(true,usb.now());
     assert(send(frames[0].first,14)==voice::Denied);
     auth[0] = voice::Authenticate; auth[2]++;
@@ -75,7 +101,30 @@ int main() {
     b.scan(1,false,usb.now());
     assert(send(frames[0].first,14)==voice::Unavailable);
     b.scan(0,false,usb.now());
+    if (scenario == 8) {
+      assert(!b.enabled());
+      assert(send({20,37},2)==voice::Okay && b.enabled());
+      for (int i=0;i<50;++i) tick();
+      b.scan(2,false,usb.now(),false,true);
+      b.scan(0,false,usb.now());
+      assert(b.status(usb.now())[4]==129);
+      for (int i=0;i<50;++i) tick();
+      b.scan(1,false,usb.now(),true);
+      for (int i=0;i<400;++i) tick();
+      assert(b.status(usb.now())[2]==voice::Starting);
+      assert(send({voice::RecordAck,38,1},6)==voice::Okay);
+      assert(b.status(usb.now())[2]==voice::Recording);
+      assert(b.indicator(usb.now())==0x640000);
+      b.scan(0,false,usb.now());
+      for (int i=0;i<50;++i) tick();
+      assert(b.status(usb.now())[2]==voice::Finalizing);
+      const auto yellow=b.indicator(usb.now());
+      assert((yellow>>16)==((yellow>>8)&255) && !(yellow&255) && yellow);
+      assert(b.indicator(usb.now()+80)!=yellow);
+    }
     for (auto [p,n]:frames) {
+      if (scenario==8) p[5]=0;
+      if (scenario>=9 && p[0]==voice::Begin) p[12]=3;
       if (scenario==1 && p[0]==voice::Begin) p[8]^=1;
       if (scenario==2 && p[0]==voice::Chunk) p[6]++;
       const auto result=send(p,n);
@@ -86,6 +135,22 @@ int main() {
     }
     assert(usb.reports.empty());
     tick();
+    if (scenario==8) assert(b.indicator(usb.now())==0x006400);
+    if (scenario>=9) {
+      for(int i=0;i<5000 && usb.reports.size()<15;++i) tick();
+      if(scenario==10) b.scan(1,false,usb.now());
+      for(int i=0;i<5000;++i) tick();
+      assert(usb.reports.back().keyboard_report.modifier==0);
+      assert(usb.reports.back().keyboard_report.keycode[0]==0);
+      // Six ASCII characters then Option, 4 e 2 d, releasing only the digit between presses.
+      const uint8_t expected[]={0,0x21,0,0x08,0,0x1f,0,0x07,0};
+      assert(usb.reports.size()==(scenario==10 ? 16 : 47));
+      for(size_t i=0;i<(scenario==10 ? 3 : 9);++i){
+        auto r=usb.reports[12+i].keyboard_report;
+        assert(r.modifier==(i==8 ? 0 : 4) && r.keycode[0]==expected[i]);
+      }
+      continue;
+    }
     if (scenario==3) b.scan(1,false,usb.now());
     if (scenario==4) b.link(false,usb.now());
     if (scenario==5) b.tick(usb,false,2,false);
@@ -93,8 +158,10 @@ int main() {
     if (scenario==7) b.tick(usb,true,1,true);
     for (int i=0;i<5000;++i) tick();
     assert(b.status(usb.now())[2]==voice::Idle);
-    if (scenario==0) {
-      assert(send(frames[0].first,14)==voice::BadState);
+    assert(b.indicator(usb.now())==Bridge::Original);
+    if (scenario==0 || scenario==8) {
+      if (scenario==8) { b.link(false,usb.now()); assert(!b.enabled()); }
+      if (!scenario) assert(send(frames[0].first,14)==voice::BadState);
       bool unicode=false;
       for (auto& r:usb.reports) {
         assert(r.report_id==1 && r.keyboard_report.keycode[0]!=0x28);

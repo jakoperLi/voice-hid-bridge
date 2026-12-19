@@ -24,7 +24,7 @@ struct Event {
   size_t physical;
   bridge::Command command;
   bool control_release;
-  bool pair;
+  bool pair, alt, toggle;
   uint32_t epoch;
   hid_report_t report;
 };
@@ -35,6 +35,9 @@ std::atomic<bool> caps_lock{false};
 std::atomic<bool> in_flight{false};
 #if CONFIG_VHB_BLE_TEXT
 keyboard_ble::Bridge text;
+std::atomic<uint32_t> altColor{bridge::TextBridge::Original};
+std::atomic<bool> shortcut_enabled{false};
+bridge::Shortcuts shortcuts;
 #else
 bridge::Chords chords;  // Only the existing key-scan callback accesses this.
 uint32_t chords_epoch = 0;
@@ -75,7 +78,8 @@ void output_task(void*) {
       probe.connection(output.online(), current);
 #if CONFIG_VHB_BLE_TEXT
       if (event.scan) {
-          text.scan(event.physical,event.pair && event.epoch == current && output.online(),output.now());
+          const bool valid = event.epoch == current && output.online();
+          text.scan(event.physical,event.pair && valid,output.now(),event.alt && valid,event.toggle && valid);
           // Flush the synthetic release before any physical report.
           if (event.physical) text.tick(output,output.online(),current,caps_lock.load());
       } else if (event.epoch == current && output.online()) {
@@ -101,7 +105,10 @@ void output_task(void*) {
       const auto generation = epoch.load();
       keyboard_ble::poll(text,output.now(),caps_lock.load(),generation);
       text.tick(output,output.online(),generation,caps_lock.load());
-      keyboard_ble::publish(text.status(output.now()));
+      shortcut_enabled.store(text.enabled());
+      const auto now = output.now();
+      altColor.store(text.indicator(now), std::memory_order_relaxed);
+      keyboard_ble::publish(text.status(now));
 #else
       probe.tick(output.now(), caps_lock.load(), output);
 #endif
@@ -118,6 +125,16 @@ void publish(Event event) {
 }  // namespace
 
 #if CONFIG_VHB_BLE_TEXT
+// Override the RGB driver's weak indicator hook on its own render task.
+extern "C" void rgb_matrix_set_color(int, uint8_t, uint8_t, uint8_t);
+static_assert(VHB_ALT_IDLE == bridge::TextBridge::Original);
+extern "C" uint32_t vhb_alt_color(void) { return altColor.load(std::memory_order_relaxed); }
+extern "C" bool rgb_matrix_indicators_user(void) {
+  const uint32_t rgb = vhb_alt_color();
+  if (rgb != bridge::TextBridge::Original)
+    rgb_matrix_set_color(VHB_RIGHT_ALT, rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+  return true;
+}
 uint32_t keyboard_ble::usbEpoch() { return epoch.load(); }
 #endif
 extern "C" esp_err_t vhb_usb_init(void) {
@@ -151,6 +168,8 @@ extern "C" bool vhb_usb_scan(keyboard_btn_report_t report) {
   };
   Event event{};
   event.scan = true; event.physical = count; event.epoch = generation;
+  event.toggle = shortcuts.update(shortcut_enabled.load(),pressed(MO(1)),pressed(KC_RALT),pressed(KC_U),count);
+  event.alt = shortcuts.alt;
   event.pair = gesture.update(pressed(MO(1)),pressed(KC_LSFT),pressed(KC_RSFT),
                               count,Output{}.now(),generation);
   publish(event);
@@ -168,6 +187,11 @@ extern "C" bool vhb_usb_scan(keyboard_btn_report_t report) {
 #endif
 }
 
+#if CONFIG_VHB_BLE_TEXT
+extern "C" bool vhb_usb_reserved(uint16_t key) {
+  return (key == KC_U && shortcuts.u) || (key == KC_RALT && shortcuts.alt);
+}
+#endif
 extern "C" void vhb_usb_manual(hid_report_t report) {
   if (tud_suspended()) { tud_remote_wakeup(); return; }
   Event event{}; event.report = report; event.epoch = epoch.load(); publish(event);

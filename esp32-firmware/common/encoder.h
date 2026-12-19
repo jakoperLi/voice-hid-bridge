@@ -5,10 +5,10 @@
 #include <vector>
 
 namespace bridge {
-constexpr uint8_t kCtrl = 0x01, kShift = 0x02;
+constexpr uint8_t kCtrl = 0x01, kShift = 0x02, kOption = 0x04;
 // USB HID usage IDs, not Arduino's ASCII-oriented key constants.
-struct Stroke { uint8_t modifiers; uint8_t usage; uint16_t settle_ms; };
-enum class Mode { Ascii, GtkHybrid, GtkAll };
+struct Stroke { uint8_t modifiers; uint8_t usage; uint16_t settle_ms; bool keepOption = false; };
+enum class Mode { Ascii, GtkHybrid, GtkAll, MacHex };
 struct UnicodeSettle { uint16_t prepare_ms, commit_ms; };
 constexpr UnicodeSettle kCompatibleUnicodeSettle{200, 100};
 constexpr size_t kMaxStrokes = 2048;
@@ -54,6 +54,22 @@ inline bool encode(const char32_t* text, Mode mode, std::vector<Stroke>& plan,
     if (*p < 0x7f && mode != Mode::GtkAll) {
       if (!asciiStroke(*p, stroke)) { plan.clear(); return false; }
       plan.push_back(stroke);
+    } else if (mode == Mode::MacHex) {
+      // Unicode Hex Input consumes four hex digits per UTF-16 unit. Keep
+      // Option down across a surrogate pair, release after each scalar.
+      auto unit = [&](uint16_t value, bool more) {
+        for (int shift = 12; shift >= 0; shift -= 4) {
+          asciiStroke(U"0123456789abcdef"[(value >> shift) & 15], stroke);
+          const bool hold = more || shift != 0;
+          plan.push_back({kOption, stroke.usage, uint16_t(hold ? 0 : 10), hold});
+        }
+      };
+      if (*p <= 0xffff) unit(uint16_t(*p), false);
+      else {
+        const uint32_t v = *p - 0x10000;
+        unit(0xd800 + (v >> 10), true);
+        unit(0xdc00 + (v & 1023), false);
+      }
     } else {
       if (mode == Mode::Ascii) { plan.clear(); return false; }
       // One atomic Ctrl+Shift+u report, then release before the hex digits.

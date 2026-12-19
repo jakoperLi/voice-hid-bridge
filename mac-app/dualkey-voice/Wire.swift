@@ -14,6 +14,9 @@ struct WireStatus: Equatable {
     }
     var mode: UInt8 { bytes[1] }
     var isESPKeyboard: Bool { mode == 5 }
+    var s3SwitchCount: UInt8? {
+        isESPKeyboard && authorized && bytes[4] & 0x80 != 0 ? bytes[4] & 0x7f : nil
+    }
     var position: BoardPosition? {
         switch mode {
         case 1, 2: .center
@@ -27,7 +30,8 @@ struct WireStatus: Equatable {
     var pairing: Bool { bytes[3] & 2 != 0 }
     var draft: Bool { bytes[3] & 4 != 0 }
     var usb: Bool { bytes[3] & 8 != 0 }
-    var configuredEnter: Bool { bytes[3] & 32 != 0 }
+    var supportsMacHex: Bool { isESPKeyboard && bytes[3] & 32 != 0 }
+    var configuredEnter: Bool { !isESPKeyboard && bytes[3] & 32 != 0 }
     var key1Action: DeviceKey1? { DeviceKey1(rawValue: bytes[3] >> 6) }
     var preferredMode: UInt8 { bytes[4] }
     var result: UInt8 { bytes[5] }
@@ -396,6 +400,18 @@ struct LinkHeartbeat {
     }
 }
 
+struct S3EncodingSwitch {
+    private var previous: UInt8 = 0
+    mutating func update(_ status: WireStatus?, strategy: UInt8) -> UInt8 {
+        guard let count = status?.s3SwitchCount else { previous = 0; return strategy }
+        let changes = (count &- previous) & 0x7f
+        previous = count
+        guard changes != 0 else { return strategy }
+        // Mixed is available in the picker. Its first shortcut goes to ASCII.
+        return (strategy == 0) == (changes % 2 == 1) ? 2 : 0
+    }
+}
+
 enum Wire {
     // Returned only when the Mac ends a recording job with Skip(failed: true).
     static let recordingSkipped: UInt8 = 8
@@ -428,7 +444,7 @@ enum Wire {
         input.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
     }
     static func frames(_ text: String, job: UInt32, strategy: UInt8, speed: UInt8) throws -> [Data] {
-        guard job != 0, strategy < 3, speed <= fastUnicodeSpeed else { throw WireError.message("传输配置无效") }
+        guard job != 0, strategy <= 3, speed <= fastUnicodeSpeed else { throw WireError.message("传输配置无效") }
         let data = Data(text.utf8)
         guard (1...1024).contains(data.count) else { throw WireError.message("请分段发送，每段最多 1024 个 UTF-8 字节。") }
         var strokes = 0
@@ -438,7 +454,8 @@ enum Wire {
                 throw WireError.message("文字中有制表符或控制字符，请在预览里清理。")
             }
             if strategy == 0 && v >= 0x7f { throw WireError.message("当前只允许 ASCII。验证目标应用后可改用 Unicode 策略。") }
-            strokes += (strategy == 2 || v >= 0x7f) ? String(v, radix: 16).count + 2 : 1
+            if strategy == 3 { strokes += v < 0x7f ? 1 : (v <= 0xffff ? 4 : 8) }
+            else { strokes += (strategy == 2 || v >= 0x7f) ? String(v, radix: 16).count + 2 : 1 }
         }
         guard strokes <= 2048 else { throw WireError.message("本段按键太多，请分段。") }
         var result = [op(6, job) + le(UInt32(data.count), 2) + le(crc(data), 4) + Data([strategy, speed])]

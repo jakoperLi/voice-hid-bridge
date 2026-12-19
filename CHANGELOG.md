@@ -2,7 +2,11 @@
 
 App 与固件单独编号。首次整理的源码基线是 **Mac App 1.13 + C147 固件 2.07**。
 
-## 未发布 · ESP-KeyBoard S3
+## Mac App 1.23 · ESP-KeyBoard S3（未发布）
+
+- 听写页可直接搜索其他键盘，设置按连接的设备切换。
+- S3 支持按住右 Alt 录音、松开输入，Fn + U 切换 ASCII 和 Linux 全码位。右 Alt 状态灯独立于日常背光。
+- S3 新增 macOS 编码，目标 Mac 需选中 Unicode Hex Input。已测试按键序列和取消释放，中文实际落字待验证。
 
 - 新增可选的 USB 模式 BLE 文字接收，Mac 可搜索其他键盘并识别 S3。保留 DualKey 和旧 USB 探针。详见 [S3 使用说明](docs/esp-keyboard-integration.md)。
 

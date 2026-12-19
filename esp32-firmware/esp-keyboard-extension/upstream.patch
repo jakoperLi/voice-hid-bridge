@@ -14,12 +14,19 @@
  
  if(CONFIG_KEYBOARD_BATTERY_ADC_ENABLE)
      list(APPEND _kbd_srcs "battery_adc.c")
-@@ -48,9 +55,13 @@
+@@ -40,5 +47,6 @@
+     bt
+     nvs_flash
+     esp_timer
++    esp_adc espressif__adc_battery_estimation
+     espressif__tinyusb
+ )
+@@ -48,9 +56,13 @@
  endif()
  
  idf_component_register(SRCS ${_kbd_srcs}
 -                       INCLUDE_DIRS "../hid_device" "../common"
-+                       INCLUDE_DIRS "../hid_device" "../common" "vhb" "common"
++                       INCLUDE_DIRS "../hid_device" "../common" "vhb" "common" "."
                         REQUIRES ${_kbd_requires}
                         PRIV_REQUIRES ${_kbd_priv_requires})
 +
@@ -81,6 +88,24 @@
      static uint8_t layer = 0;
      uint8_t mo_action_layer = layer;
      uint8_t keycode[120] = {0};
+@@ -133,3 +141,6 @@
++#if CONFIG_VHB_BLE_TEXT
++        if (report_type == TINYUSB_HID_REPORT && vhb_usb_reserved(kc)) continue;
++#endif
+         switch (kc) {
+         case QK_MOMENTARY ... QK_MOMENTARY_MAX:
+             // Momentary action_layer
+@@ -201,6 +201,10 @@
+
+         case QK_BACKLIGHT_TOGGLE:
+             rgb_matrix_toggle();
++#if CONFIG_VHB_BLE_TEXT
++            // In USB mode the light task owns strip power, including status-only frames.
++            if (report_type == TINYUSB_HID_REPORT) break;
++#endif
+             if (!rgb_matrix_is_enabled()) {
+                 bsp_ws2812_clear();
+             }
 --- a/examples/keyboard/main/tinyusb_hid.c
 +++ b/examples/keyboard/main/tinyusb_hid.c
 @@ -13,6 +13,9 @@
@@ -203,3 +228,99 @@
 +#endif
      ESP_LOGI(TAG, "USB Resume");
  }
+--- a/examples/keyboard/components/lamp_array_matrix/pixel.c
++++ b/examples/keyboard/components/lamp_array_matrix/pixel.c
+@@ -80,6 +80,10 @@
+     for (int i = 0; i < Controller.pixel_cnt; i++) {
+         led_strip_set_pixel(Controller.handle, i, Controller.pixels[i].red, Controller.pixels[i].green, Controller.pixels[i].blue);
+     }
++#if CONFIG_VHB_BLE_TEXT
++    extern void vhb_overlay_alt(led_strip_handle_t strip);
++    vhb_overlay_alt(Controller.handle);
++#endif
+     led_strip_refresh(Controller.handle);
+ }
+
+--- a/examples/keyboard/main/main.c
++++ b/examples/keyboard/main/main.c
+@@ -59,9 +59,59 @@
+     }
+ }
+
++#if CONFIG_VHB_BLE_TEXT
++#include "vhb_usb.h"
++// The entire chain shares power. Never run an ambient renderer in status-only mode.
++static led_strip_handle_t voice_strip;
++void vhb_overlay_alt(led_strip_handle_t strip)
++{
++    uint32_t rgb = vhb_alt_color();
++    if (rgb != VHB_ALT_IDLE) {
++        led_strip_set_pixel(strip, VHB_RIGHT_ALT, rgb >> 16, (rgb >> 8) & 255, rgb & 255);
++    }
++}
++
++static void usb_light_frame(void)
++{
++    static bool ambient = false;
++    static uint32_t last = VHB_ALT_IDLE;
++    bool enabled = rgb_matrix_is_enabled();
++    uint32_t rgb = vhb_alt_color();
++    bool needed = enabled || rgb != VHB_ALT_IDLE;
++    if (!needed) {
++        if (bsp_ws2812_is_enable()) {
++            led_strip_clear(voice_strip);
++            bsp_ws2812_enable(false);
++        }
++        ambient = false;
++        last = VHB_ALT_IDLE;
++        return;
++    }
++    if (!bsp_ws2812_is_enable()) {
++        bsp_ws2812_enable(true);
++        // Allow the shared rail to settle before the next 10 ms frame.
++        return;
++    }
++    if (enabled) {
++        light_progress();
++    } else if (ambient || last != rgb) {
++        if (ambient || last == VHB_ALT_IDLE) led_strip_clear(voice_strip);
++        led_strip_set_pixel(voice_strip, VHB_RIGHT_ALT, rgb >> 16, (rgb >> 8) & 255, rgb & 255);
++        led_strip_refresh(voice_strip);
++    }
++    last = rgb;
++    ambient = enabled;
++}
++#endif
++
+ static void light_progress_task(void *pvParameters)
+ {
+     while (1) {
++#if CONFIG_VHB_BLE_TEXT
++        if (!hid_transport_needs_ble_style_pm()) {
++            usb_light_frame();
++        } else
++#endif
+         if (bsp_ws2812_is_enable()) {
+             light_progress();
+         }
+@@ -112,12 +162,18 @@
+     btn_progress_set_report_type(sys_param->report_type);
+     btn_progress_set_light_type(sys_param->light_type);
+
+-    rgb_matrix_enable_noeeprom();
++#if CONFIG_VHB_BLE_TEXT
++    voice_strip = led_strip;
++    if (sys_param->report_type == BLE_HID_REPORT)
++#endif
++    {
++        rgb_matrix_enable_noeeprom();
++    }
+     rgb_matrix_mode_noeeprom(RGB_MATRIX_TYPING_HEATMAP);
+     rgb_matrix_set_speed_noeeprom(80);
+     rgb_matrix_sethsv_noeeprom(0, 255, 100);
+
+-    bsp_ws2812_enable(true);
++    bsp_ws2812_enable(rgb_matrix_is_enabled());
+     if (sys_param->report_type == BLE_HID_REPORT) {
+         /*!< BLE temporarily does not support lighting effects on Windows 11 and is forced to be set to RGB Matrix */
+         btn_progress_set_light_type(RGB_MATRIX);

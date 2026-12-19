@@ -10,8 +10,25 @@ enum KeyboardFrames {
         let state = WireStatus(bytes)!
         precondition(state.isESPKeyboard && state.usb && state.authorized)
         precondition(state.position == nil && state.key1Action == nil)
+        var toggle = S3EncodingSwitch()
+        bytes[4] = 129
+        precondition(toggle.update(WireStatus(bytes), strategy: 0) == 2)
+        precondition(toggle.update(WireStatus(bytes), strategy: 2) == 2)
+        bytes[4] = 130
+        precondition(toggle.update(WireStatus(bytes), strategy: 2) == 0)
+        bytes[4] = 131
+        precondition(toggle.update(WireStatus(bytes), strategy: 1) == 0)
+        bytes[4] = 255
+        precondition(toggle.update(WireStatus(bytes), strategy: 0) == 0)
+        bytes[4] = 128
+        precondition(toggle.update(WireStatus(bytes), strategy: 0) == 2)
         bytes[1] = 1
         precondition(!WireStatus(bytes)!.isESPKeyboard)
+        bytes[1] = 5; bytes[3] |= 32
+        let mac = WireStatus(bytes)!
+        precondition(mac.supportsMacHex && !mac.configuredEnter)
+        let macFrames = try Wire.frames("A中。😀", job: 1, strategy: 3, speed: 3)
+        precondition(macFrames[0][12] == 3)
         let frames = try Wire.frames("Hello 中 ESP-KeyBoard", job: 0x80000001, strategy: 1, speed: 3)
         for (index, var frame) in frames.enumerated() {
             frame[1] = UInt8(index+1)

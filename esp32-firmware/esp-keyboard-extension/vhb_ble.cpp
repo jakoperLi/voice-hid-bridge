@@ -74,6 +74,11 @@ void advertise() {
   ble_hs_adv_fields fields{};
   fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
   fields.uuids128 = &service; fields.num_uuids128 = 1; fields.uuids128_is_complete = 1;
+  // Keep the full service UUID in the primary advertisement for filtered scans.
+  static const uint8_t name[] = "ESP-KeyBoard Text";
+  ble_hs_adv_fields response{};
+  response.name = name; response.name_len = sizeof(name)-1; response.name_is_complete = 1;
+  if (ble_gap_adv_rsp_set_fields(&response)) ESP_LOGW(tag,"Scan response unavailable");
   ble_gap_adv_params params{};
   params.conn_mode = BLE_GAP_CONN_MODE_UND;
   params.disc_mode = BLE_GAP_DISC_MODE_GEN;

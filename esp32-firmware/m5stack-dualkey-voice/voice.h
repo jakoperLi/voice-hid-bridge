@@ -332,7 +332,7 @@ class Controller {
     return Okay;
   }
 
-  Result input(const uint8_t* p, size_t n, uint32_t now, bool caps) {
+  Result input(const uint8_t* p, size_t n, uint32_t now, bool caps, bool allowMacHex = false) {
     if (!auth_) return Denied;
     if (n < 2 || n > kPacket) return BadFrame;
     // The transport renews the link lease on success. A heartbeat never touches a job or HID state.
@@ -360,7 +360,7 @@ class Controller {
         if (p[6]) draft_ = false;
         finish(p[6] ? Empty : Okay); return Okay;
       case Begin: {
-        if (n != 14 || !id || p[12] > 2 || p[13] > kFastUnicodeSpeed) return BadFrame;
+        if (n != 14 || !id || p[12] > (allowMacHex ? 3 : 2) || p[13] > kFastUnicodeSpeed) return BadFrame;
         const bool manual = (id & 0x80000000u) != 0;
         const auto length = readLE(p+6, 2);
         if (manual && (stage_ != Idle || id <= last_manual_)) return BadState;
