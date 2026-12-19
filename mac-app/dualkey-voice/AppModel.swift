@@ -23,7 +23,14 @@ final class AppModel: ObservableObject {
     @Published var recording = false
     @Published var recognizing = false
     @Published var sending: UInt32?
-    @Published var settings: VoiceSettings { didSet { save() } }
+    @Published var settings: VoiceSettings {
+        didSet {
+            if settings.openAIKey != oldValue.openAIKey || settings.engine != oldValue.engine {
+                connectionNotice = ""
+            }
+            save()
+        }
+    }
     @Published var direct = false { didSet { save() } }
     @Published var commit = true { didSet { save() } }
     @Published var gap = true { didSet { save() } }
@@ -42,6 +49,7 @@ final class AppModel: ObservableObject {
         return !isWorking && micRequest == nil && !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private func canType(in state: WireStatus) -> Bool {
+        if state.isESPKeyboard { return true }
         guard let position = state.position else { return false }
         return position == .center || BoardKey.allCases.contains {
             bindings?.action(position, $0, state: state) == .voice
@@ -70,7 +78,8 @@ final class AppModel: ObservableObject {
                                  rtlEDAHints: prefs.bool(forKey: "rtlEDAHints"),
                                  automaticPunctuation: prefs.object(forKey: "automaticPunctuation") as? Bool ?? true,
                                  supplementChinesePunctuation: prefs.bool(forKey: "supplementChinesePunctuation"),
-                                 engine: offlineEngine)
+                                 engine: offlineEngine,
+                                 openAIVocabulary: prefs.string(forKey: "openAIVocabulary") ?? "")
         direct = prefs.bool(forKey: "direct")
         commit = prefs.object(forKey: "recordingKeySubmit") as? Bool ?? true
         gap = prefs.object(forKey: "gap") as? Bool ?? true
@@ -96,6 +105,7 @@ final class AppModel: ObservableObject {
         prefs.set(settings.executable, forKey: "whisperCLI"); prefs.set(settings.model, forKey: "whisperModel")
         prefs.set(settings.language.rawValue, forKey: settings.engine.languagePreferenceKey)
         prefs.set(settings.vocabulary, forKey: "vocabulary")
+        prefs.set(settings.openAIVocabulary, forKey: "openAIVocabulary")
         prefs.set(settings.rtlEDAHints, forKey: "rtlEDAHints")
         prefs.set(settings.automaticPunctuation, forKey: "automaticPunctuation")
         prefs.set(settings.supplementChinesePunctuation, forKey: "supplementChinesePunctuation")
@@ -108,18 +118,25 @@ final class AppModel: ObservableObject {
         cancelInference?.cancel(); recordingLimit?.cancel()
         recorder?.recorder.stop(); recorder = nil; radio.shutdown()
     }
+    @Published var keyNotice = ""
     func selectEngine(_ engine: VoiceSettings.Engine) {
         guard settings.engine != engine else { return }
         var next = settings
+        keyNotice = ""
+        if engine == .openAI && next.openAIKey.isEmpty {
+            do { next.openAIKey = try TranscriptionKey.load() }
+            catch { keyNotice = error.localizedDescription }
+        }
         next.engine = engine
+        next.sendOpenAIKeywords = false
         next.language = engine.preferredLanguage(prefs)
         settings = next
     }
     func changeDeviceMode(_ mode: DeviceVoiceMode) {
-        if state?.preferredMode != mode.rawValue { writeDeviceSetting(Wire.setVoiceMode(mode)) }
+        if state?.preferredMode != mode.rawValue { writeDeviceSetting([Wire.setVoiceMode(mode)]) }
     }
     func changeKey1(_ action: DeviceKey1) {
-        if state?.key1Action != action { writeDeviceSetting(Wire.setKey1(action)) }
+        if state?.key1Action != action { writeDeviceSetting([Wire.setKey1(action)]) }
     }
     var displayedPalette: LightPalette { paletteDraft ?? lights?.palette ?? .defaults }
     var displayedBindings: DeviceBindings { bindingsDraft ?? bindings ?? .defaults }
@@ -136,7 +153,8 @@ final class AppModel: ObservableObject {
         if !deviceNotice.isEmpty { deviceNotice = "" }
     }
     func saveBindings() {
-        if bindings != nil, let draft = bindingsDraft { writeDeviceSetting(draft.frame, refresh: .bindings) }
+        guard bindings != nil, let draft = bindingsDraft, draft.canSave else { return }
+        writeDeviceSetting(draft.frames(supportsShortcuts: radio.supportsShortcuts), refresh: .bindings)
     }
     private func refreshBindings(_ next: DeviceBindings?) {
         if bindings != next { bindings = next }
@@ -164,21 +182,21 @@ final class AppModel: ObservableObject {
     }
     func saveLights() {
         guard lights != nil, let paletteDraft else { return }
-        writeDeviceSetting(paletteDraft.frame, refresh: .lights)
+        writeDeviceSetting([paletteDraft.frame], refresh: .lights)
     }
     private func refreshLights(_ value: DeviceLights?) {
         if lights != value { lights = value }
         if let saved = value?.palette, saved == paletteDraft { paletteDraft = nil }
     }
     private enum SettingReadback { case lights, bindings }
-    private func writeDeviceSetting(_ frame: Data, refresh: SettingReadback? = nil) {
+    private func writeDeviceSetting(_ frames: [Data], refresh: SettingReadback? = nil) {
         guard canConfigureDevice, !radio.busy else {
             deviceNotice = "请等设备空闲并松开按键后再试。"
             return
         }
         savingDevice = true
         deviceNotice = "正在保存到 DualKey…"
-        if !radio.send([frame], finished: { [weak self] result in
+        if !radio.send(frames, finished: { [weak self] result in
             guard let self else { return }
             self.savingDevice = false
             if result == 0 {
@@ -200,8 +218,29 @@ final class AppModel: ObservableObject {
     func recordFromUI() {
         if recorder != nil { stop(allowSend: false) } else { start(job: nil) }
     }
+    @Published private(set) var testingConnection = false
+    @Published private(set) var connectionNotice = ""
+    var canTestConnection: Bool {
+        settings.engine == .openAI && !isWorking && micRequest == nil &&
+            !settings.openAIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func testConnection() {
+        guard canTestConnection else { return }
+        guard let audio = Bundle.main.url(forResource: "apple-speech-sample", withExtension: "wav") else {
+            connectionNotice = "找不到内置测试录音，请检查 App 是否完整。"
+            return
+        }
+        var config = settings
+        config.language = .chinese
+        config.sendOpenAIKeywords = false
+        connectionNotice = ""
+        testingConnection = true
+        transcribe(audio, config: config, route: nil, connectionTest: true)
+    }
+
     func testAppleSample() {
-        guard settings.engine.allowsNetwork, !isWorking, micRequest == nil else { return }
+        guard settings.engine == .appleNetwork, !isWorking, micRequest == nil else { return }
         guard let audio = Bundle.main.url(forResource: "apple-speech-sample", withExtension: "wav") else {
             notice = "未找到随 App 提供的真人测试录音。"
             return
@@ -228,6 +267,12 @@ final class AppModel: ObservableObject {
     func cancel() {
         cancelInference?.cancel(); cancelInference = nil
         micRequest = nil; inference = nil; inferenceJob = nil; recognizing = false
+        if testingConnection {
+            testingConnection = false
+            connectionNotice = "已取消连接测试。"
+            notice = connectionNotice
+            return
+        }
         recordingLimit?.cancel(); recorder?.recorder.stop(); recorder = nil; recording = false
         radio.cancel(); notice = "已请求停止。已打进目标的文字需要手动检查。"
     }
@@ -301,11 +346,12 @@ final class AppModel: ObservableObject {
         guard let session = recorder else { return }
         recorder = nil; recording = false; recordingLimit?.cancel()
         session.recorder.stop()
-        let route = allowSend && !session.settings.engine.allowsNetwork ? session.job : nil
+        let route = allowSend && !session.settings.engine.previewOnly ? session.job : nil
         if route == nil, let job = session.job { skip(job, failed: false) }
         transcribe(session.file, config: session.settings, route: route, recording: session)
     }
-    private func transcribe(_ audio: URL, config: VoiceSettings, route: UInt32?, recording: Recording? = nil) {
+    private func transcribe(_ audio: URL, config: VoiceSettings, route: UInt32?, recording: Recording? = nil,
+                            connectionTest: Bool = false) {
         let task = UUID(), epoch = linkEpoch
         let cancellation = SpeechCancellation(); cancelInference = cancellation
         recognizing = true; inference = task; inferenceJob = route
@@ -317,6 +363,18 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.inference == task else { return }
                 self.cancelInference = nil; self.inference = nil; self.inferenceJob = nil; self.recognizing = false
+                if connectionTest {
+                    self.testingConnection = false
+                    switch result {
+                    case .success(let text):
+                        self.connectionNotice = "连接成功 · 样本转写「\(text)」"
+                        self.notice = "OpenAI 连接测试成功。"
+                    case .failure(let error):
+                        self.connectionNotice = "测试失败 · " + error.localizedDescription
+                        self.notice = self.connectionNotice
+                    }
+                    return
+                }
                 switch result {
                 case .success(let text):
                     self.preview = text
@@ -326,7 +384,7 @@ final class AppModel: ObservableObject {
                             self.skip(route, failed: false)
                             self.notice = "识别完成。可编辑后手动发送。"
                         }
-                    } else if config.engine.allowsNetwork {
+                    } else if config.engine.previewOnly {
                         self.notice = "Apple 识别完成（允许联网），结果已留在预览。"
                     } else { self.notice = "识别完成，文字已留在预览。" }
                 case .failure(let error):
@@ -354,7 +412,7 @@ final class AppModel: ObservableObject {
             let frames = try Wire.frames((gap && state.draft && !prepared.isEmpty ? " " : "") + prepared,
                                          job: id, strategy: strategy,
                                          speed: typingPace.wireValue(supportsFastUnicode: radio.supportsFastUnicode))
-            sending = id; notice = "正在把文字发给 DualKey…"
+            sending = id; notice = "正在把文字发给键盘…"
             if !radio.send(frames, finished: { [weak self] result in
                 guard let self, result != 0 else { return }
                 self.sending = nil; self.notice = Wire.describe(result)
@@ -401,13 +459,14 @@ final class AppModel: ObservableObject {
             lastOutcome = s.lastJob
             if sending == s.lastJob {
                 sending = nil
-                notice = s.result == 0 ? "DualKey 已完成 USB 输出；请查看目标应用。" : Wire.describe(s.result)
+                notice = s.result == 0 ? "键盘已完成 USB 输出；请查看目标应用。" : Wire.describe(s.result)
             } else if s.result != 0 && s.result != Wire.recordingSkipped && !recognizing && !recording {
                 // A failed Skip is the board acknowledging our local error; keep the more specific message.
                 notice = Wire.describe(s.result)
             }
         }
-        let value = commit && !settings.engine.allowsNetwork
+        if s.isESPKeyboard { return }
+        let value = commit && !settings.engine.previewOnly
         if s.stage == 0 && !radio.busy && (configured != value || s.configuredEnter != value) {
             radio.send([Data([3,0,value ? 1 : 0])]) { [weak self] r in
                 if r == 0 {

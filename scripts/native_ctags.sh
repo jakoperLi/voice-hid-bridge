@@ -2,6 +2,8 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || exit 0
+# Arduino also publishes a native Apple Silicon build of ctags starting with arduino12.
+if "$ARDUINO_DIRECTORIES_DATA/packages/builtin/tools/ctags/5.8-arduino12/ctags" --version >/dev/null 2>&1; then exit 0; fi
 ctags_tool="$ARDUINO_DIRECTORIES_DATA/packages/builtin/tools/ctags/5.8-arduino11/ctags"
 [[ -f "$ctags_tool" ]] || { echo 'Run setup.sh to install Arduino builtin tools first.' >&2; exit 1; }
 if "$ctags_tool" --version >/dev/null 2>&1; then exit 0; fi

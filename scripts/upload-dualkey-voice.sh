@@ -11,7 +11,7 @@ if [[ $# == 2 ]]; then
   case "$2" in
     "$VOICE_FW_RELEASE") ;;
     2.00) output="$FIRMWARE_ARTIFACTS_DIR/$name" ;;
-    2.01|2.02|2.03|2.04|2.05|2.06|2.07) output="$FIRMWARE_ARTIFACTS_DIR/$name-$2" ;;
+    2.01|2.02|2.03|2.04|2.05|2.06|2.07|2.08) output="$FIRMWARE_ARTIFACTS_DIR/$name-$2" ;;
     *) echo "Unknown rollback version: $2" >&2; exit 2 ;;
   esac
 fi

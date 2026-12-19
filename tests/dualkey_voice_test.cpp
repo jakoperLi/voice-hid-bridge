@@ -111,6 +111,19 @@ int main(int argc,char** argv) {
       r.c.ack(msg[1],result); r.c.bindingsPage(page);
       print(r.c.statusWithPalette(r.usb.time,true,p));
     }
+    const auto shortcutSlot = Bindings::offset(LeftConfig,1);
+    const auto chord = Bindings::shortcutOffset(shortcutSlot);
+    map.packed[shortcutSlot] = Shortcut;
+    map.packed[chord] = bridge::kCtrl | bridge::kShift;
+    map.packed[chord+1] = 0x0e; // K
+    r.c.restoreBindings(map);
+    for (uint8_t page=0; page<Bindings::kPages; ++page) {
+      const uint8_t msg[]{ReadShortcutBindings,uint8_t(page+11),page};
+      const auto result=r.c.requestPage(msg,sizeof(msg),ReadShortcutBindings);
+      assert(result==Okay);
+      r.c.ack(msg[1],result); r.c.bindingsPage(page,ReadShortcutBindings);
+      print(r.c.statusWithPalette(r.usb.time,true,p));
+    }
     assert(r.usb.keys(kEnter)==0 && r.c.stage()==Idle);
     return 0;
   }
@@ -276,7 +289,7 @@ int main(int argc,char** argv) {
   bind(RightReserved,0,SingleErase,rgb5(30,8,1));
   bind(RightReserved,1,Voice,rgb5(1,8,28));
   std::array<uint8_t,kPacket> request{SetBindings,1};
-  std::memcpy(request.data()+2,map.packed.data(),map.packed.size());
+  std::memcpy(request.data()+2,map.packed.data(),Bindings::kLayoutBytes);
   bool saveOK=false;
   Bindings persistedMap;
   auto storeMap=[&] {
@@ -314,6 +327,62 @@ int main(int argc,char** argv) {
   restarted.position=RightReserved; restarted.step(180);
   assert(restarted.c.action(0)==SingleErase && restarted.c.action(1)==Voice);
   assert(restarted.c.lampColor(1,Off,mapColors)==rgb5(1,8,28));
+
+  Rig shortcuts(Hold);
+  const auto shortcutSlot = Bindings::offset(Center,1);
+  const auto shortcutOffset = Bindings::shortcutOffset(shortcutSlot);
+  auto custom = map.packed;
+  custom[shortcutSlot] = Shortcut;
+  custom[shortcutOffset] = bridge::kCtrl | bridge::kShift;
+  custom[shortcutOffset+1] = 0x0e; // K
+  std::array<uint8_t,2+Bindings::kShortcutBytes> chordFrame{StageShortcuts,255};
+  std::copy_n(custom.data()+Bindings::kLayoutBytes,Bindings::kShortcutBytes,chordFrame.data()+2);
+  std::array<uint8_t,kPacket> layoutFrame{SetShortcutBindings,1};
+  std::copy_n(custom.data(),Bindings::kLayoutBytes,layoutFrame.data()+2);
+  Bindings storedShortcuts;
+  auto stageShortcuts = [&] {
+    const auto result = shortcuts.c.stageShortcuts(chordFrame.data(),chordFrame.size(),false);
+    shortcuts.c.ack(chordFrame[1],result);
+    return result;
+  };
+  auto storeShortcuts = [&](bool writeOK = true) {
+    return shortcuts.c.configureBindings(layoutFrame.data(),layoutFrame.size(),false,[&](const auto& bytes) {
+      return writeOK && storedShortcuts.read(bytes.data(),bytes.size());
+    });
+  };
+  assert(storeShortcuts()==BadFrame);
+  assert(stageShortcuts()==Okay);
+  shortcuts.c.newHostSession();
+  assert(storeShortcuts()==BadFrame); // No layout can use a staging frame from a previous session.
+  assert(stageShortcuts()==Okay && storeShortcuts(false)==StorageError && shortcuts.c.action(1)==RepeatErase);
+  const auto usageIndex = 2+shortcutOffset+1-Bindings::kLayoutBytes;
+  chordFrame[usageIndex]=0x39;
+  assert(stageShortcuts()==Okay && storeShortcuts()==BadFrame);
+  chordFrame[usageIndex]=0x0e;
+  assert(stageShortcuts()==Okay && storeShortcuts()==Okay && storedShortcuts.packed==custom);
+  assert(shortcuts.c.action(1)==Shortcut && shortcuts.usb.keys(0x0e)==0);
+  shortcuts.c.ack(2,Okay); shortcuts.c.bindingsPage(2);
+  assert(shortcuts.c.statusWithPalette(shortcuts.usb.time,true,mapColors)[15]==Unassigned);
+  std::array<uint8_t,kPacket> legacyEdit{SetBindings,3};
+  std::copy_n(custom.data(),Bindings::kLayoutBytes,legacyEdit.data()+2);
+  legacyEdit[2+shortcutSlot]=Unassigned;
+  legacyEdit[2]=PairBLE;
+  assert(shortcuts.c.configureBindings(legacyEdit.data(),legacyEdit.size(),false,[&](const auto& bytes) {
+    return storedShortcuts.read(bytes.data(),bytes.size());
+  })==Okay);
+  assert(storedShortcuts.packed[0]==PairBLE && storedShortcuts.packed[shortcutSlot]==Shortcut);
+  Rig restored(Hold); restored.c.restoreBindings(storedShortcuts);
+  assert(restored.text("abc",0x80000001u)==Okay);
+  restored.a=true; restored.step(800);
+  assert(restored.c.draft() && restored.usb.keys(0x0e)==0); // No shortcut during a text transfer.
+  restored.a=false; restored.step(50); restored.configure(true);
+  restored.usb.reports.clear();
+  restored.a=true; restored.step(800); restored.a=false; restored.step(50);
+  assert(restored.usb.reports.size()==2 && !restored.c.draft());
+  assert(std::get<1>(restored.usb.reports[0])==(bridge::kCtrl|bridge::kShift) && std::get<2>(restored.usb.reports[0])==0x0e);
+  assert(std::get<1>(restored.usb.reports[1])==0 && std::get<2>(restored.usb.reports[1])==0);
+  restored.press(100); restored.step(200);
+  assert(restored.usb.keys(kEnter)==0);
 
   Rig f(Toggle); f.configure(true); f.start(); f.stop(true); assert(f.text("fail",f.job())==Okay);
   f.usb.fail=true; f.step(1200); assert(f.c.result()==USBError && f.usb.keys(kEnter)==0 && !f.c.draft());

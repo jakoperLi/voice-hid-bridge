@@ -17,10 +17,11 @@ struct VoiceSettings {
     }
 
     enum Engine: Hashable {
-        case appleLocal, appleNetwork, whisper
-        var usesApple: Bool { self != .whisper }
-        var allowsNetwork: Bool { self == .appleNetwork }
-        var languagePreferenceKey: String { usesApple ? "language" : "whisperLanguage" }
+        case appleLocal, appleNetwork, whisper, openAI
+        var usesApple: Bool { self == .appleLocal || self == .appleNetwork }
+        var allowsNetwork: Bool { self == .appleNetwork || self == .openAI }
+        var previewOnly: Bool { self == .appleNetwork }
+        var languagePreferenceKey: String { usesApple ? "language" : (self == .openAI ? "openAILanguage" : "whisperLanguage") }
         func preferredLanguage(_ preferences: UserDefaults) -> Language {
             preferences.string(forKey: languagePreferenceKey).flatMap(Language.init(rawValue:)) ?? .chinese
         }
@@ -28,6 +29,7 @@ struct VoiceSettings {
             switch self {
             case .appleLocal: "macOS 正在本机识别…"
             case .appleNetwork: "Apple 正在识别（允许联网）…"
+            case .openAI: "正在上传录音并由 OpenAI 转写…"
             case .whisper: "本机 Whisper 正在识别…"
             }
         }
@@ -44,6 +46,15 @@ struct VoiceSettings {
     var automaticPunctuation = true
     var supplementChinesePunctuation = false
     var engine: Engine = .appleLocal
+
+    var openAIKey = ""
+    var openAIVocabulary = ""
+    var sendOpenAIKeywords = false
+
+    var openAIKeywords: [String] {
+        guard engine == .openAI, sendOpenAIKeywords else { return [] }
+        return SpeechHints.phrases(custom: openAIVocabulary, includeRTLEDA: false)
+    }
 
     var hintPhrases: [String] {
         guard !engine.allowsNetwork else { return [] }
@@ -64,6 +75,7 @@ struct VoiceSettings {
     }
     func validate() throws {
         if engine.usesApple { return }
+        if engine == .openAI { _ = try TranscriptionKey.validated(openAIKey); return }
         guard executable.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: executable) else {
             throw WireError.message("找不到 whisper-cli。请在设置里选择已安装的工具。")
         }
@@ -129,6 +141,9 @@ enum Speech {
         try settings.validate()
         try checkAudio(audio)
         try cancellation?.check()
+        if settings.engine == .openAI {
+            return try OpenAITranscription.recognize(audio, settings: settings, cancellation: cancellation)
+        }
         if settings.engine.usesApple { return try recognizeApple(audio, settings: settings, cancellation: cancellation) }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("dualkey-stt-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

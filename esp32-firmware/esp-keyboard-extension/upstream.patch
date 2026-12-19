@@ -1,26 +1,29 @@
 --- a/examples/keyboard/main/CMakeLists.txt
 +++ b/examples/keyboard/main/CMakeLists.txt
-@@ -11,6 +11,10 @@
+@@ -11,6 +11,13 @@
      "hid_transport.c"
      "hw_mode_switch.c"
  )
 +
-+if(CONFIG_VHB_PHASE1)
++if(CONFIG_VHB_PHASE1 OR CONFIG_VHB_BLE_TEXT)
 +    list(APPEND _kbd_srcs "vhb/vhb_usb.cpp")
++endif()
++if(CONFIG_VHB_BLE_TEXT)
++    list(APPEND _kbd_srcs "vhb/vhb_ble.cpp")
 +endif()
  
  if(CONFIG_KEYBOARD_BATTERY_ADC_ENABLE)
      list(APPEND _kbd_srcs "battery_adc.c")
-@@ -48,9 +52,13 @@
+@@ -48,9 +55,13 @@
  endif()
  
  idf_component_register(SRCS ${_kbd_srcs}
 -                       INCLUDE_DIRS "../hid_device" "../common"
-+                       INCLUDE_DIRS "../hid_device" "../common" "vhb"
++                       INCLUDE_DIRS "../hid_device" "../common" "vhb" "common"
                         REQUIRES ${_kbd_requires}
                         PRIV_REQUIRES ${_kbd_priv_requires})
 +
-+if(CONFIG_VHB_PHASE1)
++if(CONFIG_VHB_PHASE1 OR CONFIG_VHB_BLE_TEXT)
 +    target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_17)
 +endif()
  
@@ -28,12 +31,22 @@
  
 --- a/examples/keyboard/main/Kconfig.projbuild
 +++ b/examples/keyboard/main/Kconfig.projbuild
-@@ -1,4 +1,15 @@
+@@ -1,4 +1,25 @@
  menu "ESP KeyBoard Example"
++
++    config VHB_BLE_TEXT
++        bool "Voice HID bridge: Mac BLE text in USB mode"
++        depends on IDF_TARGET_ESP32S3 && BT_NIMBLE_ENABLED && BT_NIMBLE_HID_SERVICE
++        depends on BT_NIMBLE_SECURITY_ENABLE && BT_NIMBLE_SM_SC && BT_NIMBLE_NVS_PERSIST
++        default n
++        help
++            Hold Fn and both Shift keys for two seconds and release to enroll a Mac.
++            Manual keys cancel typing. BLE keyboard mode remains separate.
++            Enable NimBLE NVS persistence for bonding.
 +
 +    config VHB_PHASE1
 +        bool "Voice HID bridge: phase-one USB input probes (Fn+F6..F9)"
-+        depends on IDF_TARGET_ESP32S3
++        depends on IDF_TARGET_ESP32S3 && !VHB_BLE_TEXT
 +        default n
 +        help
 +            Reserves Fn+F6 profile, Fn+F7 timing, Fn+F8 send and Fn+F9 cancel.
@@ -50,7 +63,7 @@
  #include "sdkconfig.h"
  #include "btn_progress.h"
  #include "hid_transport.h"
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +#include "vhb_usb.h"
 +#endif
  #include "bsp/keycodes.h"
@@ -60,7 +73,7 @@
  
  void btn_progress(keyboard_btn_report_t kbd_report)
  {
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    if (report_type == TINYUSB_HID_REPORT && vhb_usb_scan(kbd_report)) {
 +        return;
 +    }
@@ -74,7 +87,7 @@
  #include "esp_check.h"
  #include "esp_private/usb_phy.h"
  #include "tinyusb_hid.h"
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +#include "vhb_usb.h"
 +#endif
  #include "usb_descriptors.h"
@@ -84,7 +97,7 @@
  
  void tinyusb_hid_keyboard_report(hid_report_t report)
  {
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    vhb_usb_manual(report);
 +#else
      static bool use_full_key = false;
@@ -99,7 +112,7 @@
 +#endif
 +}
 +
-+#if !CONFIG_VHB_PHASE1
++#if !CONFIG_VHB_PHASE1 && !CONFIG_VHB_BLE_TEXT
  // tinyusb_hid_task function to process the HID reports
  static void tinyusb_hid_task(void *arg)
  {
@@ -116,7 +129,7 @@
      s_tinyusb_hid->hid_queue = xQueueCreate(10, sizeof(hid_report_t));   // Adjust queue length and item size as per your requirement
      ESP_GOTO_ON_FALSE(s_tinyusb_hid->hid_queue, ESP_ERR_NO_MEM, fail, TAG, "xQueueCreate failed");
      xTaskCreate(tusb_device_task, "TinyUSB", 4096, NULL, 5, NULL);
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    ret = vhb_usb_init();
 +    ESP_GOTO_ON_FALSE(ret == ESP_OK, ret, fail, TAG, "vhb_usb_init failed");
 +#else
@@ -132,7 +145,7 @@
      (void) len;
 -
 +    (void) report;
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    vhb_usb_complete();
 +#else
      xTaskNotifyGive(s_tinyusb_hid->task_handle);
@@ -144,7 +157,7 @@
      (void) report_type;
      (void) buffer;
      (void) bufsize;
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    if (report_id == REPORT_ID_KEYBOARD && report_type == HID_REPORT_TYPE_OUTPUT && bufsize) {
 +        vhb_usb_leds(buffer[0]);
 +    }
@@ -156,7 +169,7 @@
  // Invoked when device is mounted
  void tud_mount_cb(void)
  {
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    vhb_usb_interrupted();
 +#endif
      ESP_LOGI(TAG, "USB Mount");
@@ -165,7 +178,7 @@
  // Invoked when device is unmounted
  void tud_umount_cb(void)
  {
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    vhb_usb_interrupted();
 +#endif
      ESP_LOGI(TAG, "USB Un-Mount");
@@ -175,7 +188,7 @@
  // Within 7ms, device must draw an average of current less than 2.5 mA from bus
  void tud_suspend_cb(bool remote_wakeup_en)
  {
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    vhb_usb_interrupted();
 +#endif
      (void) remote_wakeup_en;
@@ -185,7 +198,7 @@
  // Invoked when usb bus is resumed
  void tud_resume_cb(void)
  {
-+#if CONFIG_VHB_PHASE1
++#if CONFIG_VHB_PHASE1 || CONFIG_VHB_BLE_TEXT
 +    vhb_usb_interrupted();
 +#endif
      ESP_LOGI(TAG, "USB Resume");

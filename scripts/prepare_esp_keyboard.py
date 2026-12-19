@@ -66,13 +66,22 @@ def prepare(output, offline=False):
         subprocess.run(["patch", "--batch", "--forward", "-p1"], cwd=output, stdin=patch, check=True)
     destination = output / "examples/keyboard/main/vhb"
     destination.mkdir()
-    for name in ["probe.h", "vhb_usb.cpp", "vhb_usb.h"]:
+    for name in ["probe.h", "vhb_usb.cpp", "vhb_usb.h", "vhb_ble.h", "vhb_ble.cpp", "text_bridge.h"]:
         shutil.copyfile(EXTENSION / name, destination / name)
+    # Keep the controller's relative include and the same runner header identity.
+    shutil.copyfile(PROJECT / "esp32-firmware/m5stack-dualkey-voice/voice.h", destination / "voice.h")
+    common = destination.parent / "common"
+    common.mkdir()
     for name in ["encoder.h", "runner.h"]:
-        shutil.copyfile(PROJECT / "esp32-firmware/common" / name, destination / name)
+        shutil.copyfile(PROJECT / "esp32-firmware/common" / name, common / name)
+    (destination.parent.parent / "sdkconfig.defaults.vhb").write_text(
+        "CONFIG_BT_NIMBLE_ENABLED=y\nCONFIG_BT_NIMBLE_HID_SERVICE=y\n"
+        "CONFIG_BT_NIMBLE_SECURITY_ENABLE=y\nCONFIG_BT_NIMBLE_SM_SC=y\n"
+        "CONFIG_BT_NIMBLE_NVS_PERSIST=y\nCONFIG_BT_NIMBLE_SVC_HID_MAX_RPTS=12\n"
+        "CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192\nCONFIG_VHB_BLE_TEXT=y\n")
     (output / "VHB_BUILD_SOURCE.json").write_text(json.dumps({
         "upstream_commit": lock["commit"], "target": "esp32s3",
-        "extension": "phase-one USB only; BLE text not implemented",
+        "extension": "optional VHB_BLE_TEXT or VHB_PHASE1; both off by default",
         "hardware_validation": "NOT_TESTED", "etx_unicode": "NOT_TESTED",
     }, indent=2) + "\n")
     return output / "examples/keyboard"
@@ -87,7 +96,7 @@ def main():
         path = prepare(args.output.resolve(), args.offline)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"Preparation failed: {error}\n")
-    print(f"Prepared: {path}\nNo build or flash performed. VHB_PHASE1 is disabled by default.")
+    print(f"Prepared: {path}\nNo build or flash performed. VHB_BLE_TEXT and VHB_PHASE1 are disabled by default.")
 
 
 if __name__ == "__main__":

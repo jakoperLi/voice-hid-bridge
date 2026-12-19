@@ -139,7 +139,10 @@ static bool saveLights(const std::array<uint8_t,voice::Palette::kBytes>& bytes) 
   return store_ready && storage.putBytes("led_palette",bytes.data(),bytes.size()) == bytes.size();
 }
 static bool saveBindings(const std::array<uint8_t,voice::Bindings::kBytes>& bytes) {
-  return store_ready && storage.putBytes("key_layout",bytes.data(),bytes.size()) == bytes.size();
+  const auto hasShortcuts = std::any_of(bytes.begin()+voice::Bindings::kLayoutBytes,bytes.end(),
+                                      [](uint8_t byte) { return byte != 0; });
+  const auto size = hasShortcuts ? bytes.size() : voice::Bindings::kLayoutBytes;
+  return store_ready && storage.putBytes("key_layout",bytes.data(),size) == size;
 }
 
 static void pollBLE(uint32_t now) {
@@ -167,15 +170,19 @@ static void pollBLE(uint32_t now) {
         e.bytes.data(),e.length,!digitalRead(kKey1) || !digitalRead(kKey2),saveKeySetting);
       else if (op==voice::SetLights) r = controller.configureLights(
         e.bytes.data(),e.length,!digitalRead(kKey1) || !digitalRead(kKey2),palette,saveLights);
-      else if (op==voice::SetBindings) r = controller.configureBindings(
+      else if (op==voice::StageShortcuts) r = controller.stageShortcuts(
+        e.bytes.data(),e.length,!digitalRead(kKey1) || !digitalRead(kKey2));
+      else if (op==voice::SetBindings || op==voice::SetShortcutBindings) r = controller.configureBindings(
         e.bytes.data(),e.length,!digitalRead(kKey1) || !digitalRead(kKey2),saveBindings);
       else if (op==voice::ReadLights) r = controller.requestPalettePage(e.bytes.data(),e.length);
-      else if (op==voice::ReadBindings) r = controller.requestPage(e.bytes.data(),e.length,voice::ReadBindings);
+      else if (op==voice::ReadBindings || op==voice::ReadShortcutBindings)
+        r = controller.requestPage(e.bytes.data(),e.length,static_cast<voice::Op>(op));
       else r = controller.input(e.bytes.data(),e.length,now,keyboard.capsLock());
       if (r == voice::Okay) lease.touch(now);
       controller.ack(e.bytes[1],r);
       if (op==voice::ReadLights && r==voice::Okay) controller.palettePage(e.bytes[2]);
-      if (op==voice::ReadBindings && r==voice::Okay) controller.bindingsPage(e.bytes[2]);
+      if ((op==voice::ReadBindings || op==voice::ReadShortcutBindings) && r==voice::Okay)
+        controller.bindingsPage(e.bytes[2],static_cast<voice::Op>(op));
     }
   }
   const auto reader = status_reader.exchange(UINT16_MAX);
@@ -221,7 +228,7 @@ void setup() {
   analogSetPinAttenuation(kSwitchConfig, ADC_11db); analogSetPinAttenuation(kSwitchReserved, ADC_11db);
   pinMode(kLedPower,OUTPUT); digitalWrite(kLedPower,HIGH);
   leds.begin(); leds.clear(); leds.show();
-  USB.productName("DualKey C147 Voice Bridge"); USB.firmwareVersion(0x0208);
+  USB.productName("DualKey C147 Voice Bridge"); USB.firmwareVersion(0x0209);
   USB.usbClass(0); USB.usbSubClass(0); USB.usbProtocol(0); USB.webUSB(false); USB.onEvent(onUSB);
   usb_ok=keyboard.begin() && USB.begin();
 
@@ -235,11 +242,12 @@ void setup() {
       if (storage.getBytes("led_palette",bytes.data(),bytes.size()) == bytes.size())
         palette.read(bytes.data(),bytes.size());
     }
-    if (storage.getBytesLength("key_layout") == voice::Bindings::kBytes) {
+    const auto layoutSize = storage.getBytesLength("key_layout");
+    if (layoutSize == voice::Bindings::kLayoutBytes || layoutSize == voice::Bindings::kBytes) {
       std::array<uint8_t,voice::Bindings::kBytes> bytes{};
       voice::Bindings saved;
-      if (storage.getBytes("key_layout",bytes.data(),bytes.size())==bytes.size() &&
-          saved.read(bytes.data(),bytes.size())) controller.restoreBindings(saved);
+      if (storage.getBytes("key_layout",bytes.data(),layoutSize)==layoutSize &&
+          saved.read(bytes.data(),layoutSize)) controller.restoreBindings(saved);
     }
     saved_mode=controller.preferredMode();
   }

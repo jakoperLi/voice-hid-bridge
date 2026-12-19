@@ -1,5 +1,9 @@
+#include "sdkconfig.h"
 #include "vhb_usb.h"
 #include "probe.h"
+#if CONFIG_VHB_BLE_TEXT
+#include "vhb_ble.h"
+#endif
 #include "bsp/keymap.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -12,12 +16,15 @@
 #include <algorithm>
 
 namespace {
+#if CONFIG_VHB_PHASE1
 constexpr const char* kTag = "vhb_phase1";
+#endif
 struct Event {
   bool scan;
   size_t physical;
   bridge::Command command;
   bool control_release;
+  bool pair;
   uint32_t epoch;
   hid_report_t report;
 };
@@ -26,8 +33,12 @@ TaskHandle_t task = nullptr;
 std::atomic<uint32_t> epoch{0};
 std::atomic<bool> caps_lock{false};
 std::atomic<bool> in_flight{false};
+#if CONFIG_VHB_BLE_TEXT
+keyboard_ble::Bridge text;
+#else
 bridge::Chords chords;  // Only the existing key-scan callback accesses this.
 uint32_t chords_epoch = 0;
+#endif
 
 struct Output {
   uint32_t now() const { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
@@ -62,6 +73,15 @@ void output_task(void*) {
     if (xQueueReceive(queue, &event, std::max<TickType_t>(1, pdMS_TO_TICKS(1))) == pdTRUE) {
       const auto current = epoch.load();
       probe.connection(output.online(), current);
+#if CONFIG_VHB_BLE_TEXT
+      if (event.scan) {
+          text.scan(event.physical,event.pair && event.epoch == current && output.online(),output.now());
+          // Flush the synthetic release before any physical report.
+          if (event.physical) text.tick(output,output.online(),current,caps_lock.load());
+      } else if (event.epoch == current && output.online()) {
+        probe.manual(event.report,output);
+      }
+#else
       if (event.epoch == current && output.online()) {
         if (event.scan) {
           probe.scan(event.physical, event.command, output.now(), event.control_release);
@@ -72,11 +92,19 @@ void output_task(void*) {
           }
         } else probe.manual(event.report, output);
       }
+#endif
     }
     // Process queued physical changes before advancing an automatic sequence.
     if (uxQueueMessagesWaiting(queue) == 0) {
       probe.connection(output.online(), epoch.load());
+#if CONFIG_VHB_BLE_TEXT
+      const auto generation = epoch.load();
+      keyboard_ble::poll(text,output.now(),caps_lock.load(),generation);
+      text.tick(output,output.online(),generation,caps_lock.load());
+      keyboard_ble::publish(text.status(output.now()));
+#else
       probe.tick(output.now(), caps_lock.load(), output);
+#endif
     }
   }
 }
@@ -89,9 +117,15 @@ void publish(Event event) {
 }
 }  // namespace
 
+#if CONFIG_VHB_BLE_TEXT
+uint32_t keyboard_ble::usbEpoch() { return epoch.load(); }
+#endif
 extern "C" esp_err_t vhb_usb_init(void) {
   queue = xQueueCreate(64, sizeof(Event));
   if (!queue) return ESP_ERR_NO_MEM;
+#if CONFIG_VHB_BLE_TEXT
+  keyboard_ble::start(text);
+#endif
   if (xTaskCreate(output_task, "vhb_usb", 8192, nullptr, 5, &task) != pdPASS) {
     vQueueDelete(queue); queue = nullptr; return ESP_ERR_NO_MEM;
   }
@@ -100,9 +134,6 @@ extern "C" esp_err_t vhb_usb_init(void) {
 
 extern "C" bool vhb_usb_scan(keyboard_btn_report_t report) {
   const uint32_t generation = epoch.load();
-  if (generation != chords_epoch) {
-    chords = bridge::Chords{}; chords_epoch = generation;
-  }
   uint16_t usages[120]{};
   const size_t count = report.key_pressed_num;
   if (count > 120) { vhb_usb_interrupted(); return true; }
@@ -113,15 +144,32 @@ extern "C" bool vhb_usb_scan(keyboard_btn_report_t report) {
     }
     usages[i] = keymaps[0][key.output_index][key.input_index];
   }
+#if CONFIG_VHB_BLE_TEXT
+  static bridge::PairGesture gesture;
+  const auto pressed = [&](uint16_t usage) {
+    return std::find(usages,usages+count,usage) != usages+count;
+  };
+  Event event{};
+  event.scan = true; event.physical = count; event.epoch = generation;
+  event.pair = gesture.update(pressed(MO(1)),pressed(KC_LSFT),pressed(KC_RSFT),
+                              count,Output{}.now(),generation);
+  publish(event);
+  return false;
+#else
+  if (generation != chords_epoch) {
+    chords = bridge::Chords{}; chords_epoch = generation;
+  }
   bridge::Command command;
   const bool consumed = chords.scan(usages, count, MO(1), command);
   Event event{}; event.scan = true; event.physical = count; event.command = command;
   event.epoch = generation; event.control_release = consumed && count == 0;
   publish(event);
   return consumed;
+#endif
 }
 
 extern "C" void vhb_usb_manual(hid_report_t report) {
+  if (tud_suspended()) { tud_remote_wakeup(); return; }
   Event event{}; event.report = report; event.epoch = epoch.load(); publish(event);
 }
 extern "C" void vhb_usb_complete(void) {

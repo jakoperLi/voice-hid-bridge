@@ -1,5 +1,6 @@
 #pragma once
 #include "../common/runner.h"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <string>
@@ -16,14 +17,14 @@ enum Mode : uint8_t { Unknown, Hold, Toggle, Configuration, Reserved };
 enum Position : uint8_t { InvalidPosition, Center, LeftConfig, RightReserved };
 enum Stage : uint8_t { Idle, Starting, Recording, Finalizing, Receiving, Typing, Entering };
 enum Result : uint8_t { Okay, Denied, BadFrame, BadState, Encoding, USBError, Cancelled, Timeout, Empty, Unavailable, StorageError };
-enum Op : uint8_t { Authenticate = 1, Enroll, Configure, RecordAck, Skip, Begin, Chunk, End, Cancel, SetKey, SetLights, ReadLights, Heartbeat, SetBindings, ReadBindings, ProbeFastTyping };
+enum Op : uint8_t { Authenticate = 1, Enroll, Configure, RecordAck, Skip, Begin, Chunk, End, Cancel, SetKey, SetLights, ReadLights, Heartbeat, SetBindings, ReadBindings, ProbeFastTyping, StageShortcuts, SetShortcutBindings, ReadShortcutBindings };
 enum KeyField : uint8_t { VoiceModeField = 1, Key1Field };
 enum Key1Action : uint8_t { RepeatBackspace = 1, SingleBackspace, NoBackspace };
 enum Light : uint8_t { Off, HoldLight, ToggleLight, ConnectedLight, PairLight,
                        RecordLight, ProcessLight, ReadyLight, ErrorLight, UsbLight };
 constexpr uint8_t kBlink = 0x80;
 constexpr uint8_t kPalettePages = 5;
-enum Action : uint8_t { DefaultAction, Unassigned, Voice, RepeatErase, SingleErase, CancelInput, SwitchMode, PairBLE, SwitchAndPair };
+enum Action : uint8_t { DefaultAction, Unassigned, Voice, RepeatErase, SingleErase, CancelInput, SwitchMode, PairBLE, SwitchAndPair, Shortcut };
 constexpr uint16_t kDefaultBindingColor = 0x8000;
 
 struct BLELease {
@@ -46,20 +47,42 @@ constexpr uint16_t rgb5(uint8_t r, uint8_t g, uint8_t b) { return (r << 10) | (g
 
 struct Bindings {
   // Storage order: left, center, right. Within each position: Key2, then Key1 (physical pixel order).
-  static constexpr size_t kBytes = 18;
+  static constexpr size_t kLayoutBytes = 18, kShortcutBytes = 12, kBytes = kLayoutBytes+kShortcutBytes;
+  static constexpr uint8_t kPages = (kBytes+3)/4;
   std::array<uint8_t,kBytes> packed{0,0,0x80, 0,0,0x80, 0,0,0x80, 0,0,0x80, 0,0,0x80, 0,0,0x80};
   bool read(const uint8_t* p, size_t n) {
-    if (n != kBytes) return false;
-    for (size_t i=0; i<n; i+=3)
-      if (p[i] > SwitchAndPair || readLE(p+i+1,2) > kDefaultBindingColor) return false;
+    if (n != kLayoutBytes && n != kBytes) return false;
+    for (size_t i=0; i<kLayoutBytes; i+=3) {
+      if (p[i] > Shortcut || readLE(p+i+1,2) > kDefaultBindingColor) return false;
+      const auto at = shortcutOffset(i);
+      if (p[i] == Shortcut) {
+        if (n != kBytes || (p[at] & 0xf0) || p[at+1] < 0x04 || p[at+1] > 0x52 ||
+            p[at+1] == 0x32 || p[at+1] == 0x39) return false;
+      } else if (n == kBytes && (p[at] || p[at+1])) return false;
+    }
     std::memcpy(packed.data(),p,n);
+    if (n == kLayoutBytes) std::fill(packed.begin()+kLayoutBytes,packed.end(),0);
     return true;
   }
+  static constexpr size_t shortcutOffset(size_t entry) { return kLayoutBytes + (entry/3)*2; }
   static size_t offset(Position pos, size_t pixel) {
     return (pos == LeftConfig ? 0 : pos == Center ? 6 : 12) + 3*pixel;
   }
   Action action(Position pos, size_t pixel) const { return static_cast<Action>(packed[offset(pos,pixel)]); }
   uint16_t color(Position pos, size_t pixel) const { return readLE(packed.data()+offset(pos,pixel)+1,2); }
+  bridge::Stroke shortcut(Position pos, size_t pixel) const {
+    const auto at = shortcutOffset(offset(pos,pixel));
+    return {packed[at],packed[at+1],0};
+  }
+  void preserveLegacyShortcuts(const Bindings& current) {
+    for (size_t i=0; i<kLayoutBytes; i+=3) {
+      // Legacy readers see shortcuts as unassigned. Preserve entries they leave that way.
+      if (packed[i] != Unassigned || current.packed[i] != Shortcut) continue;
+      std::copy_n(current.packed.data()+i,3,packed.data()+i);
+      const auto at = shortcutOffset(i);
+      std::copy_n(current.packed.data()+at,2,packed.data()+at);
+    }
+  }
 };
 
 struct Palette {
@@ -163,7 +186,7 @@ class Controller {
     if (position_ == Center && bindings_.action(position_,pixel) == DefaultAction) return palette.color(role);
     if (assigned == PairBLE) return palette.color(PairLight);
     if (assigned == CancelInput) return palette.color(ErrorLight);
-    if (assigned == RepeatErase || assigned == SingleErase) return palette.color(ConnectedLight);
+    if (assigned == RepeatErase || assigned == SingleErase || assigned == Shortcut) return palette.color(ConnectedLight);
     return palette.color(preferred_ == Hold ? HoldLight : ToggleLight);
   }
   void connected(bool yes) {
@@ -182,10 +205,14 @@ class Controller {
     auth_ = true;
   }
   void enrolled() { pair_window_ = false; draft_ = submit_enabled_ = false; }
-  void ack(uint8_t seq, Result r) { ack_ = seq; ack_result_ = r; page_ = kPalettePages; reading_bindings_ = false; }
+  void ack(uint8_t seq, Result r) {
+    if (r != Okay || shortcut_commit_seq_ != nextSequence(seq)) shortcut_commit_seq_ = 0;
+    ack_ = seq; ack_result_ = r; page_ = UINT8_MAX;
+  }
   void interrupt(Result why) {
     if (stage_ == Typing || stage_ == Entering || eraseActive()) runner_.cancel();
     enter_down_ = false; erase_ = ErasePhase::Idle;
+    shortcut_commit_seq_ = 0;
     if (stage_ != Idle) finish(why);
     draft_ = submit_after_ = false; gesture_ = false; armed_ = false;
     config_pressed_[0] = config_pressed_[1] = false;
@@ -205,19 +232,31 @@ class Controller {
   // read-only page in the idle status counters, guarded by the usual sequence ACK.
   Result requestPage(const uint8_t* p, size_t n, Op op) {
     if (!auth_) return Denied;
-    if (n != 3 || p[0] != op || p[2] >= kPalettePages) return BadFrame;
+    const auto pages = op == ReadShortcutBindings ? Bindings::kPages : kPalettePages;
+    if (n != 3 || p[0] != op || p[2] >= pages) return BadFrame;
     if (stage_ != Idle) return BadState;
     return Okay;
   }
   Result requestPalettePage(const uint8_t* p, size_t n) { return requestPage(p,n,ReadLights); }
-  void palettePage(uint8_t page) { page_ = page; }
-  void bindingsPage(uint8_t page) { page_ = page; reading_bindings_ = true; }
+  void palettePage(uint8_t page) { page_ = page; read_op_ = ReadLights; }
+  void bindingsPage(uint8_t page, Op op = ReadBindings) { page_ = page; read_op_ = op; }
   std::array<uint8_t,kPacket> statusWithPalette(uint32_t now, bool bound, const Palette& palette) const {
     auto packet = status(now, bound);
-    if (auth_ && stage_ == Idle && page_ < kPalettePages) {
+    const auto pages = read_op_ == ReadShortcutBindings ? Bindings::kPages : kPalettePages;
+    if (auth_ && stage_ == Idle && page_ < pages) {
       const size_t offset = size_t(page_)*4;
-      const auto bytes = reading_bindings_ ? bindings_.packed : palette.bytes();
-      std::memcpy(packet.data()+14,bytes.data()+offset,offset == 16 ? 2 : 4);
+      if (read_op_ == ReadLights) {
+        const auto bytes = palette.bytes();
+        std::memcpy(packet.data()+14,bytes.data()+offset,std::min<size_t>(4,bytes.size()-offset));
+      } else {
+        const size_t size = read_op_ == ReadBindings ? Bindings::kLayoutBytes : Bindings::kBytes;
+        const auto count = std::min<size_t>(4,size-offset);
+        std::memcpy(packet.data()+14,bindings_.packed.data()+offset,count);
+        if (read_op_ == ReadBindings) {
+          for (size_t i=0; i<count; ++i)
+            if ((offset+i)%3 == 0 && packet[14+i] == Shortcut) packet[14+i] = Unassigned;
+        }
+      }
     }
     return packet;
   }
@@ -260,10 +299,31 @@ class Controller {
     palette = next; return Okay;
   }
 
-  template<class Save> Result configureBindings(const uint8_t* p, size_t n, bool inputHeld, Save save) {
+  Result stageShortcuts(const uint8_t* p, size_t n, bool inputHeld) {
+    shortcut_commit_seq_ = 0;
     if (!auth_) return Denied;
+    if (n != 2+Bindings::kShortcutBytes || p[0] != StageShortcuts || !p[1]) return BadFrame;
+    if (!canConfigure(inputHeld)) return BadState;
+    std::copy_n(p+2,Bindings::kShortcutBytes,staged_shortcuts_.begin());
+    shortcut_commit_seq_ = nextSequence(p[1]);
+    return Okay;
+  }
+
+  template<class Save> Result configureBindings(const uint8_t* p, size_t n, bool inputHeld, Save save) {
+    const auto expected = std::exchange(shortcut_commit_seq_,0);
+    if (!auth_) return Denied;
+    if (n != kPacket) return BadFrame;
     Bindings next;
-    if (n != kPacket || p[0] != SetBindings || !next.read(p+2,n-2)) return BadFrame;
+    if (p[0] == SetShortcutBindings) {
+      if (!expected || p[1] != expected) return BadFrame;
+      std::array<uint8_t,Bindings::kBytes> bytes{};
+      std::copy_n(p+2,Bindings::kLayoutBytes,bytes.begin());
+      std::copy(staged_shortcuts_.begin(),staged_shortcuts_.end(),bytes.begin()+Bindings::kLayoutBytes);
+      if (!next.read(bytes.data(),bytes.size())) return BadFrame;
+    } else {
+      if (p[0] != SetBindings || !next.read(p+2,n-2)) return BadFrame;
+      next.preserveLegacyShortcuts(bindings_);
+    }
     if (!canConfigure(inputHeld)) return BadState;
     if (next.packed == bindings_.packed) return Okay;
     if (!save(next.packed)) return StorageError;
@@ -403,9 +463,17 @@ class Controller {
     if (!online) return;
     if (eraseActive() && !advanceErase(now, raw[back_pixel_], usb)) return;
     if (!eraseActive() && (stage_ == Idle || stage_ == Recording || stage_ == Starting)) {
-      for (size_t i=0; i<2; ++i) if (changed[i] && keys[i]->value && (actions[i] == RepeatErase || actions[i] == SingleErase)) {
-        if (!sendErase(usb, kBackspace)) return;
-        erase_ = ErasePhase::FirstDown; back_pixel_ = i; back_repeat_ = actions[i] == RepeatErase;
+      for (size_t i=0; i<2; ++i) {
+        const auto action = actions[i];
+        if (!changed[i] || !keys[i]->value) continue;
+        if (action == Shortcut && stage_ == Idle) {
+          const auto chord = bindings_.shortcut(position_,i);
+          draft_ = false;
+          if (!sendKey(usb,chord.usage,chord.modifiers)) return;
+        } else if (action == RepeatErase || action == SingleErase) {
+          if (!sendKey(usb,kBackspace)) return;
+        } else continue;
+        erase_ = ErasePhase::FirstDown; back_pixel_ = i; back_repeat_ = action == RepeatErase;
         back_due_ = usb.now()+kBackspacePulseMS;
         break;
       }
@@ -451,10 +519,11 @@ class Controller {
   }
 
  private:
+  static uint8_t nextSequence(uint8_t seq) { return seq == UINT8_MAX ? 1 : seq+1; }
   enum class ErasePhase : uint8_t { Idle, FirstDown, RepeatGap, RepeatDown };
   bool eraseActive() const { return erase_ != ErasePhase::Idle; }
-  template<class USB> bool sendErase(USB& usb, uint8_t usage) {
-    if (usb.send(0,usage)) return true;
+  template<class USB> bool sendKey(USB& usb, uint8_t usage, uint8_t modifiers = 0) {
+    if (usb.send(modifiers,usage)) return true;
     erase_ = ErasePhase::Idle;
     runner_.cancel(true); draft_ = false; result_ = USBError;
     return false;
@@ -462,17 +531,17 @@ class Controller {
   template<class USB> bool advanceErase(uint32_t now, bool held, USB& usb) {
     const bool down = erase_ != ErasePhase::RepeatGap;
     if (!held) {
-      if (down && !sendErase(usb,0)) return false;
+      if (down && !sendKey(usb,0)) return false;
       erase_ = ErasePhase::Idle;
     } else if (int32_t(now-back_due_) >= 0) {
       // Send real down/up pairs; browser and remote desktop clients may discard OS auto-repeat.
       if (down) {
         const auto period = erase_ == ErasePhase::FirstDown ? kBackspaceInitialRepeatMS : kBackspaceRepeatPeriodMS;
-        if (!sendErase(usb,0)) return false;
+        if (!sendKey(usb,0)) return false;
         erase_ = back_repeat_ ? ErasePhase::RepeatGap : ErasePhase::Idle;
         back_due_ = usb.now()+period-kBackspacePulseMS;
       } else {
-        if (!sendErase(usb,kBackspace)) return false;
+        if (!sendKey(usb,kBackspace)) return false;
         erase_ = ErasePhase::RepeatDown;
         back_due_ = usb.now()+kBackspacePulseMS;
       }
@@ -511,6 +580,7 @@ class Controller {
 
   bridge::Runner runner_;
   Bindings bindings_;
+  std::array<uint8_t,Bindings::kShortcutBytes> staged_shortcuts_{};
   Stable<Position> sw_;
   Stable<bool> key1_, key2_;
   Position position_ = InvalidPosition;
@@ -525,9 +595,10 @@ class Controller {
   uint32_t pressed_ = 0, crc_ = 0, pair_at_ = 0, enter_due_ = 0, back_due_ = 0;
   uint16_t size_ = 0, received_ = 0;
   uint8_t speed_ = 0, ack_ = 0;
-  uint8_t page_ = kPalettePages, voice_pixel_ = 0, back_pixel_ = 1;
+  uint8_t page_ = UINT8_MAX, voice_pixel_ = 0, back_pixel_ = 1, shortcut_commit_seq_ = 0;
+  Op read_op_ = ReadLights;
   uint32_t config_at_[2]{}, recovery_at_ = 0;
-  bool config_pressed_[2]{}, back_repeat_ = false, recovery_ = false, recovery_held_ = false, reading_bindings_ = false;
+  bool config_pressed_[2]{}, back_repeat_ = false, recovery_ = false, recovery_held_ = false;
   bool link_ = false, auth_ = false, online_ = false, draft_ = false, submit_enabled_ = false;
   bool submit_after_ = false, enter_down_ = false, gesture_ = false, long_ = false;
   bool pair_window_ = false, armed_ = false;

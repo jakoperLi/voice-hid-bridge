@@ -33,6 +33,7 @@ struct ConsoleView: View {
         case .appleLocal: "Apple 本机"
         case .appleNetwork: "Apple 联网测试"
         case .whisper: "Whisper 本机"
+        case .openAI: "OpenAI 在线"
         }
     }
 
@@ -47,6 +48,7 @@ struct ConsoleView: View {
             default: "配置档"
             }
         case 4: "保留档"
+        case 5: "ESP-KeyBoard"
         default: "DualKey"
         }
     }
@@ -109,7 +111,7 @@ struct ConsoleView: View {
                 .frame(width: 32, height: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(connected ? "\(mode) · USB \(usb ? "就绪" : "离线")" : pairing ? "可配对" : "DualKey 未连接")
+                Text(connected ? "\(mode) · USB \(usb ? "就绪" : "离线")" : pairing ? "可配对" : "键盘未连接")
                     .font(.subheadline.weight(.semibold))
                 Text(model.link)
                     .font(.caption).foregroundStyle(.secondary)
@@ -155,10 +157,10 @@ struct ConsoleView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(!model.canSendPreview)
-                .help("通过 DualKey 把预览文字打到目标应用。")
+                .help("通过 USB 键盘把预览文字打到目标应用。")
             }
             .controlSize(.large)
-            if model.settings.engine.allowsNetwork {
+            if model.settings.engine.previewOnly {
                 HStack(alignment: .center, spacing: 8) {
                     Label("联网测试仅保留预览", systemImage: "network")
                         .font(.caption).foregroundStyle(.secondary)
@@ -240,6 +242,10 @@ struct ConsoleView: View {
             }
             .labelsHidden().pickerStyle(.segmented)
             .padding(.horizontal, 16).padding(.vertical, 8)
+            if model.state?.isESPKeyboard == true && route.settingsTab != .general {
+                Text("ESP-KeyBoard 保留原有键位和灯效。可在「通用」选择输入编码和速度，回到听写页预览后点「打字 · 不回车」。按任意实体键中止自动输入。")
+                    .padding()
+            } else {
             switch route.settingsTab {
             case .general: generalSettings
             case .keys:
@@ -253,8 +259,74 @@ struct ConsoleView: View {
                         .padding(.horizontal, 16).padding(.top, 3).padding(.bottom, 12)
                 }
             }
+            }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    private var openAISettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("每次停录后将录音上传至 OpenAI，按 API 用量计费。中文模式支持中英混说，不读取离线词表。重启后恢复本机引擎。")
+                .font(.caption).foregroundStyle(.secondary)
+            SecureField("OpenAI API Key", text: $model.settings.openAIKey)
+                .disabled(model.isWorking)
+                .onChange(of: model.settings.openAIKey) { _, _ in model.keyNotice = "" }
+            HStack {
+                Button("保存到钥匙串") {
+                    do {
+                        try TranscriptionKey.save(model.settings.openAIKey)
+                        model.keyNotice = "已保存，下次选择 OpenAI 时自动读取。"
+                    } catch { model.keyNotice = error.localizedDescription }
+                }
+                .disabled(model.settings.openAIKey.isEmpty)
+                Button("移除密钥") {
+                    do {
+                        try TranscriptionKey.remove()
+                        model.settings.openAIKey = ""
+                    } catch { model.keyNotice = error.localizedDescription }
+                }
+            }
+            .disabled(model.isWorking)
+            if !model.keyNotice.isEmpty { Text(model.keyNotice).font(.caption) }
+            HStack {
+                if model.testingConnection {
+                    ProgressView().controlSize(.small)
+                    Text("正在测试转写…")
+                    Button("取消测试", action: model.cancel)
+                } else {
+                    Button("测试连接", action: model.testConnection)
+                        .disabled(!model.canTestConnection)
+                    Text("上传约 5 秒的内置普通话样本，按 API 用量计费。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !model.connectionNotice.isEmpty {
+                Text(model.connectionNotice).font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 7) {
+                Toggle("随录音发送行业术语", isOn: $model.settings.sendOpenAIKeywords)
+                TextField("例如 Chisel、AXI4-Lite、时序收敛", text: $model.settings.openAIVocabulary, axis: .vertical)
+                    .lineLimit(2...5)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("OpenAI 专用词表")
+                HStack {
+                    Button("添加 RTL / EDA 术语") {
+                        let terms = SpeechHints.phrases(custom: model.settings.openAIVocabulary, includeRTLEDA: true)
+                        model.settings.openAIVocabulary = terms.joined(separator: "，")
+                    }
+                    Text("将发送 \(model.settings.openAIKeywords.count) 个词")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("用逗号或换行分隔。词表保存在本机，开启后每次听写都会发送给 OpenAI。测试连接不带词表。切换引擎后需重新开启。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .disabled(model.isWorking)
+        }
     }
 
     private var generalSettings: some View {
@@ -264,6 +336,7 @@ struct ConsoleView: View {
                     Picker("引擎", selection: Binding(get: { model.settings.engine }, set: model.selectEngine)) {
                         Text("Apple 本机").tag(VoiceSettings.Engine.appleLocal)
                         Text("Apple 联网测试").tag(VoiceSettings.Engine.appleNetwork)
+                        Text("OpenAI 在线 · gpt-transcribe").tag(VoiceSettings.Engine.openAI)
                         Text("Whisper 本机").tag(VoiceSettings.Engine.whisper)
                     }
                     .disabled(model.recording || model.recognizing)
@@ -273,9 +346,11 @@ struct ConsoleView: View {
                         }
                     }
                     .disabled(model.recording || model.recognizing)
-                    Toggle("自动标点", isOn: $model.settings.automaticPunctuation)
+                    if model.settings.engine != .openAI {
+                        Toggle("自动标点", isOn: $model.settings.automaticPunctuation)
                         .disabled(model.recording || model.recognizing)
-                        .help("要求识别引擎生成标点，结果因录音而异。")
+                            .help("要求识别引擎生成标点，结果因录音而异。")
+                    }
                     if model.settings.engine.usesApple && model.settings.language == .chinese {
                         Toggle("缺标点时按停顿补逗号和句号", isOn: $model.settings.supplementChinesePunctuation)
                             .disabled(!model.settings.automaticPunctuation || model.recording || model.recognizing)
@@ -285,7 +360,9 @@ struct ConsoleView: View {
                         Text("中文模式按简体中文转写，可混说英文术语；整段只说英文时选「纯英文」。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    if model.settings.engine.allowsNetwork {
+                    if model.settings.engine == .openAI {
+                        openAISettings
+                    } else if model.settings.engine.previewOnly {
                         Text("录音可能由 Apple 服务器处理。联网测试不使用词表；实体键只生成预览，退出 App 后恢复离线引擎。")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
@@ -293,7 +370,7 @@ struct ConsoleView: View {
                         TextField("自定义词汇（逗号分隔）", text: $model.settings.vocabulary)
                             .accessibilityLabel("自定义词汇，逗号分隔")
                     }
-                    if !model.settings.engine.usesApple {
+                    if model.settings.engine == .whisper {
                         HStack {
                             TextField("whisper-cli 路径", text: $model.settings.executable)
                             Button("选择工具") { chooseFile(\.executable) }
@@ -329,7 +406,9 @@ struct ConsoleView: View {
                     Toggle("多段听写之间加空格", isOn: $model.gap)
                 }
                 section("连接", symbol: "link") {
-                    Button("重新连接 DualKey", action: model.radio.reconnect)
+                    Button("搜索其他键盘", action: model.radio.findOtherKeyboard)
+                        .buttonStyle(.bordered).disabled(model.isWorking)
+                    Button("重新连接已配对键盘", action: model.radio.reconnect)
                         .buttonStyle(.bordered).disabled(model.isWorking)
                     Text("重新连接会保留配对记录。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -355,7 +434,7 @@ struct ConsoleView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             if settingsOpen {
-                Text(settingsFootnote)
+                Text(model.state?.isESPKeyboard == true ? "ESP-KeyBoard · USB 文字输入" : settingsFootnote)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if route.settingsTab == .lights && model.lights != nil {
@@ -373,7 +452,7 @@ struct ConsoleView: View {
                             .disabled(model.savingDevice)
                         Button("保存到 DualKey", action: model.saveBindings)
                             .buttonStyle(.borderedProminent).controlSize(.small)
-                            .disabled(!model.canConfigureDevice)
+                            .disabled(!model.canConfigureDevice || model.bindingsDraft?.canSave != true)
                     }
                 } else if model.bindingsDraft != nil {
                     Button("查看配置草稿") { route.settingsTab = .keys }

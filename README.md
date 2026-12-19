@@ -2,7 +2,7 @@
 
 在 Mac 上听写，通过蓝牙把文字发给 M5Stack Chain DualKey（C147），再由 DualKey 以标准 USB 键盘向目标电脑打字。公司瘦客户端和 CentOS 无需安装软件或接入 Mac 的网络。
 
-当前构建是 **Mac App 1.18 + C147 固件 2.08**。识别默认开启自动标点，USB 打字速度默认选「自动」。中文快档通过 Docker 的 GTK 和 VTE 回放，固件 2.08 已通过实体 USB 枚举和 BLE 连接验证；真实 ETX 仍需分别验收。详见[兼容性与验收](docs/compatibility.md)。
+当前构建是 **Mac App 1.22 + C147 固件 2.09**，支持 OpenAI 在线转写和逐键设置自定义快捷键。识别默认开启自动标点，USB 打字速度默认选「自动」。中文快档通过 Docker 的 GTK 和 VTE 回放。详见[兼容性与验收](docs/compatibility.md)。
 
 ![DualKey Voice：每个拨档各自设置键位和颜色](docs/images/dualkey-bindings-1.11.png)
 
@@ -47,6 +47,8 @@ App 需要 Apple Silicon、macOS 14 或更新版本；从源码编译需要 Xcod
 | `docs/`、`artifacts/` | 使用、验收和维护文档；版本包、镜像和校验值 |
 | `build/`、`.tools/`、`backups/` | 本机编译产物、工具缓存和设备备份 |
 
-早期诊断工程仍可独立使用：[C147 USB 固定文本测试](docs/flashing.md)、[BLE 收发探针](docs/ble-probe.md)、[ESP-KeyBoard S3 参考实现](docs/esp-keyboard-integration.md)。这些目标与 C147 合版固件分开构建和烧录。
+[ESP-KeyBoard S3](docs/esp-keyboard-integration.md) 支持在 USB 模式下从 Mac 接收 BLE 文字。默认关闭，独立构建，完整工程及实物尚未验证。
+
+早期诊断工程仍可独立使用：[C147 USB 固定文本测试](docs/flashing.md)、[BLE 收发探针](docs/ble-probe.md)。这些目标与 C147 合版固件分开构建和烧录。
 
 项目暂未指定项目级许可证。[第三方声明](THIRD_PARTY_NOTICES.md)记录了随源码提供的上游文件和录音样本。

@@ -29,4 +29,4 @@ App 默认允许录音键手势提交，也可手动关闭。识别文字不能�
 
 ## 独立诊断固件
 
-[C147 固定文本探针](flashing.md)用于隔离 USB、布局和输入法问题；[BLE 探针](ble-probe.md)只核对接收的字节和 CRC。全尺寸 [ESP-KeyBoard S3 参考扩展](esp-keyboard-integration.md)沿用其上游键盘源码，没有合版 BLE 功能或可发布的固件镜像。
+[C147 固定文本探针](flashing.md)用于隔离 USB、布局和输入法问题；[BLE 探针](ble-probe.md)只核对接收的字节和 CRC。全尺寸 [ESP-KeyBoard S3 参考扩展](esp-keyboard-integration.md)在 USB 模式可启用 NimBLE 文字服务，复用手动任务和 USB 调度，保留原厂 BLE 键盘模式。整机尚未验证。

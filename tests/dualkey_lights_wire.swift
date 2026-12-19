@@ -37,6 +37,30 @@ enum LightsWireTest {
         precondition(layout.action(.right, .key1, state: state) == .voice)
         precondition(layout[.right,.key1].color == LightColor(3,13,23))
         precondition(layout.frame == Data([14,0]) + layoutBytes.prefix(18))
+        var shortcutLayoutBytes = Data()
+        for page in UInt8(0)...7 {
+            precondition(Wire.readBindings(page, supportsShortcuts: true) == Data([19,0,page]))
+            let reply = WireStatus(readPacket())!
+            precondition(reply.ack == page + 11 && reply.ackResult == 0)
+            shortcutLayoutBytes.append(reply.palettePage)
+        }
+        precondition(shortcutLayoutBytes.suffix(2) == Data([0,0]))
+        let packed = Data(shortcutLayoutBytes.prefix(DeviceBindings.extendedSize))
+        var shortcuts = DeviceBindings(packed)!
+        precondition(shortcuts[.left,.key1].action == .shortcut)
+        precondition(shortcuts[.left,.key1].shortcut == KeyShortcut(modifiers: 3, usage: 0x0e))
+        precondition(shortcuts[.left,.key1].shortcut.label == "Ctrl+Shift+K")
+        precondition(shortcuts[.right,.key1] == layout[.right,.key1])
+        precondition(shortcuts.frames(supportsShortcuts: true) == [
+            Data([17,0]) + packed.suffix(DeviceBindings.shortcutSize),
+            Data([18,0]) + packed.prefix(DeviceBindings.legacySize)
+        ])
+        precondition(DeviceBindings(Data(packed.prefix(DeviceBindings.legacySize))) == nil)
+        var invalid = packed
+        invalid[DeviceBindings.legacySize+2] = 0x10
+        precondition(DeviceBindings(invalid) == nil)
+        shortcuts[.left,.key1].shortcut.usage = 0
+        precondition(!shortcuts.canSave)
         let idle = state!
         func withBytes(_ original: WireStatus, _ changes: [(Int, UInt8)]) -> WireStatus {
             var bytes = original.bytes
@@ -97,6 +121,7 @@ enum LightsWireTest {
         print("Status presentation: ACKs and idle palette pages do not trigger updates; progress and mode do")
         print("Heartbeat: acknowledged writes defer the next ping; 2.04 falls back in idle, 2.05 can ping while recording")
         print("Bindings: firmware and Mac agree on all three switch positions, key order, action, and RGB")
+        print("Shortcuts: firmware and Mac agree on the extended layout, modifiers, and key usage")
         print("Typing pace: default fast on capable firmware, 5 ms fallback, compatibility overrides")
     }
 }

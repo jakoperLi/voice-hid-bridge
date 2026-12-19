@@ -29,6 +29,7 @@ jobs:
         run: |
           bash scripts/test.sh
           bash scripts/test-ble-probe.sh
+          bash scripts/test-esp-keyboard.sh
           python3 scripts/prepare_esp_keyboard.py --offline
 
   c147-firmware:

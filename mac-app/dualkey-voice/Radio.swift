@@ -44,6 +44,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var onBindingsUnavailable: (Bool) -> Void = { _ in }
     private(set) var status: WireStatus?
     private(set) var supportsFastUnicode = false
+    // Try the extended keyboard layout first. Unrecognized opcodes fall back to the original layout.
+    private(set) var supportsShortcuts = true
     var busy: Bool { active?.isHeartbeat == false || queuedAfterHeartbeat != nil }
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -96,7 +98,16 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         timer?.invalidate(); central?.stopScan()
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
     }
+    private var excluded: UUID?
+    func findOtherKeyboard() {
+        excluded = peripheral?.identifier ?? remembered
+        tryRemembered = false; allowOtherDevices = true
+        retryAfter = 0; nextConnectedLookup = 0
+        if peripheral != nil { disconnect("正在搜索其他键盘…") }
+        else if central.state == .poweredOn { central.stopScan(); scan() }
+    }
     func reconnect() {
+        excluded = nil
         // Searching is not unpairing. Only successful authentication changes the saved device.
         tryRemembered = true; allowOtherDevices = true
         retryAfter = 0; nextConnectedLookup = 0
@@ -114,14 +125,14 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             let token = try Keychain.create(peripheral.identifier)
             tryingAuth = true
             send([Data([2,0]) + token]) { [weak self] code in
-                if code == 0 { self?.finishAuthorization(peripheral, message: "配对完成，请拨回中档") }
+                if code == 0 { self?.finishAuthorization(peripheral, message: self?.status?.isESPKeyboard == true ? "ESP-KeyBoard 配对完成" : "配对完成，请拨回中档") }
                 else { self?.onMessage(Wire.describe(code)) }
             }
         } catch { onMessage(error.localizedDescription) }
     }
     private func finishAuthorization(_ device: CBPeripheral, message: String) {
         guard device === peripheral, status?.authorized == true else { return }
-        remembered = device.identifier; allowOtherDevices = false
+        excluded = nil; remembered = device.identifier; allowOtherDevices = false
         if status?.stage != 0 || status?.draft == true || status?.configuredEnter == true {
             // A system-level link can outlive the app. Clear any unfinished prior job before exposing it.
             send([Wire.op(9, 0)]) { [weak self] code in
@@ -180,14 +191,14 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         let saved = remembered
         if time >= nextConnectedLookup {
             nextConnectedLookup = time + 3
-            let existing = central.retrieveConnectedPeripherals(withServices: [serviceID])
+            let existing = central.retrieveConnectedPeripherals(withServices: [serviceID]).filter { $0.identifier != excluded }
             if let device = existing.first(where: { $0.identifier == saved }) ??
                 ((saved == nil || allowOtherDevices) ? existing.first : nil) {
                 connect(device)
                 return
             }
         }
-        if tryRemembered {
+        if tryRemembered && excluded == nil {
             tryRemembered = false
             if let saved, let device = central.retrievePeripherals(withIdentifiers: [saved]).first {
                 connect(device)
@@ -197,7 +208,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         if !central.isScanning {
             onMessage(saved != nil && !allowOtherDevices
                 ? "正在重连已配对的 DualKey。请保持设备供电。"
-                : "首次配对：拨到左档，按住 Key2 至少 2 秒后松手。")
+                : "首次配对请按住 2 秒后松开。DualKey 用左档 Key2，ESP-KeyBoard 用 Fn 和左右 Shift。")
             central.scanForPeripherals(withServices: [serviceID])
         }
     }
@@ -233,11 +244,11 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             return
         }
         if active == nil, !reading, pendingLightsRead == nil, sessionAuthorized, status?.stage == 0,
-           time >= nextBindings {
+           status?.isESPKeyboard != true, time >= nextBindings {
             readBindingsPage()
             return
         }
-        if active == nil, !reading, pendingLightsRead == nil, sessionAuthorized, time >= nextLights, let peripheral {
+        if active == nil, !reading, pendingLightsRead == nil, sessionAuthorized, status?.isESPKeyboard != true, time >= nextLights, let peripheral {
             if let lightsChar, !directReadUnavailable {
                 pendingLightsRead = lightsGeneration; readDeadline = time + 1.5
                 peripheral.readValue(for: lightsChar)
@@ -296,10 +307,16 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     private func readBindingsPage() {
         let page = UInt8(bindingPages.count / 4)
+        let size = supportsShortcuts ? DeviceBindings.extendedSize : DeviceBindings.legacySize
         nextBindings = time + 0.16
-        send([Wire.readBindings(page)]) { [weak self] code in
+        send([Wire.readBindings(page, supportsShortcuts: supportsShortcuts)]) { [weak self] code in
             guard let self, self.sessionAuthorized else { return }
             if code == 2 {
+                if self.supportsShortcuts {
+                    self.supportsShortcuts = false
+                    self.requestBindingsRefresh()
+                    return
+                }
                 self.nextBindings = .infinity
                 self.onBindingsUnavailable(true)
                 return
@@ -310,9 +327,9 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 return
             }
             self.bindingPages.append(status.palettePage)
-            guard page == 4 else { return }
+            guard self.bindingPages.count >= size else { return }
             if self.bindingPages.suffix(2) == Data([0,0]),
-               let bindings = DeviceBindings(Data(self.bindingPages.prefix(18))) {
+               let bindings = DeviceBindings(Data(self.bindingPages.prefix(size))) {
                 self.nextBindings = .infinity
                 self.onBindings(bindings)
             } else { self.nextBindings = self.time + 1 }
@@ -356,6 +373,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     func centralManager(_ manager: CBCentralManager, didDiscover device: CBPeripheral,
                         advertisementData: [String: Any], rssi: NSNumber) {
+        guard device.identifier != excluded else { return }
         guard remembered == nil || allowOtherDevices || remembered == device.identifier else { return }
         connect(device)
     }
@@ -393,6 +411,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private func clearCharacteristics() {
         writeChar = nil; statusChar = nil; lightsChar = nil
         reading = false; pendingLightsRead = nil
+        supportsShortcuts = true
         requestBindingsRefresh()
         onBindings(nil)
         onBindingsUnavailable(false)
@@ -481,10 +500,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             tryingAuth = true
             if let token = Keychain.load(device.identifier) {
                 send([Data([1,0])+token]) { [weak self] code in
-                    if code == 0 { self?.finishAuthorization(device, message: "DualKey 已连接") }
+                    if code == 0 { self?.finishAuthorization(device, message: s.isESPKeyboard ? "ESP-KeyBoard 已连接" : "DualKey 已连接") }
                     else { self?.onMessage("请先在板上开启配对，再点 App 的配对按钮。") }
                 }
-            } else { onMessage("等待配对：配对灯闪烁后，点击「配对此设备」。") }
+            } else { onMessage(s.isESPKeyboard ? "同时按住 Fn 和左右 Shift 两秒，松开后点「配对此设备」。" : "等待配对：配对灯闪烁后，点击「配对此设备」。") }
         }
         if device === peripheral && !reconnecting {
             onStatus(sessionAuthorized ? s : s.withoutAuthorization())

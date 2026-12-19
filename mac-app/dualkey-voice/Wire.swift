@@ -13,6 +13,7 @@ struct WireStatus: Equatable {
         return WireStatus(bytes: copy)
     }
     var mode: UInt8 { bytes[1] }
+    var isESPKeyboard: Bool { mode == 5 }
     var position: BoardPosition? {
         switch mode {
         case 1, 2: .center
@@ -109,7 +110,7 @@ enum BoardKey: Int, CaseIterable {
 }
 
 enum BindingAction: UInt8, CaseIterable {
-    case factory, unassigned, voice, repeatErase, singleErase, cancel, switchMode, pair, switchAndPair
+    case factory, unassigned, voice, repeatErase, singleErase, cancel, switchMode, pair, switchAndPair, shortcut
     var label: String {
         switch self {
         case .factory: "默认动作"
@@ -121,6 +122,7 @@ enum BindingAction: UInt8, CaseIterable {
         case .switchMode: "切换录音方式"
         case .pair: "蓝牙配对"
         case .switchAndPair: "切模式／蓝牙配对"
+        case .shortcut: "自定义快捷键"
         }
     }
     var guidance: String {
@@ -133,6 +135,7 @@ enum BindingAction: UInt8, CaseIterable {
         case .switchMode: "0.65 秒内松手，切换「按住说」和「点按录音」。"
         case .pair: "按住至少两秒再松手，开启蓝牙配对。"
         case .switchAndPair: "0.65 秒内松手切模式；按住至少 2 秒再松手配对。"
+        case .shortcut: "设备空闲时按一次，向 USB 目标发送一次组合键。"
         }
     }
     var symbol: String {
@@ -143,16 +146,49 @@ enum BindingAction: UInt8, CaseIterable {
         case .cancel: "stop"
         case .switchMode, .switchAndPair: "arrow.trianglehead.clockwise.rotate.90"
         case .pair: "link"
+        case .shortcut: "keyboard"
         }
     }
     func defaultColor(palette: LightPalette, state: WireStatus?) -> LightColor? {
         switch self {
         case .factory, .unassigned: nil
         case .voice, .switchMode, .switchAndPair: palette[state?.preferredMode == 2 ? .toggle : .hold]
-        case .repeatErase, .singleErase: palette[.connected]
+        case .repeatErase, .singleErase, .shortcut: palette[.connected]
         case .cancel: palette[.error]
         case .pair: palette[.pairing]
         }
+    }
+}
+
+struct KeyShortcut: Equatable {
+    enum Modifier: UInt8, CaseIterable {
+        case control = 1, shift = 2, alt = 4, superKey = 8
+        var label: String {
+            switch self {
+            case .control: "Ctrl"
+            case .shift: "Shift"
+            case .alt: "Alt"
+            case .superKey: "Win/⌘"
+            }
+        }
+    }
+
+    // The gaps at HID usages 0x32 (non-US) and 0x39 (Caps Lock) are not assignable.
+    private static let labels = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890").map { String($0) } + [
+        "Enter", "Esc", "Backspace", "Tab", "Space", "-", "=", "[", "]", "\\", "", ";", "'", "`", ",", ".", "/", ""
+    ] + (1...12).map { "F\($0)" } + [
+        "Print Screen", "Scroll Lock", "Pause", "Insert", "Home", "Page Up", "Delete", "End", "Page Down", "→", "←", "↓", "↑"
+    ]
+    static let keys = labels.enumerated().compactMap { index, label in
+        label.isEmpty ? nil : (usage: UInt8(index + 0x04), label: label)
+    }
+    var modifiers: UInt8 = 0
+    var usage: UInt8 = 0
+    var isValid: Bool { modifiers & 0xf0 == 0 && Self.keys.contains { $0.usage == usage } }
+    var label: String {
+        guard let key = Self.keys.first(where: { $0.usage == usage }) else { return "" }
+        let modifiers = Modifier.allCases.filter { self.modifiers & $0.rawValue != 0 }.map(\.label)
+        return (modifiers + [key.label]).joined(separator: "+")
     }
 }
 
@@ -160,18 +196,26 @@ struct DeviceBindings: Equatable {
     struct Entry: Equatable {
         var action: BindingAction = .factory
         var color: LightColor?
+        var shortcut = KeyShortcut()
     }
+    static let legacySize = 18
+    static let shortcutSize = 12
+    static let extendedSize = legacySize + shortcutSize
     static let defaults = DeviceBindings()
     private var entries = [Entry](repeating: Entry(), count: 6)
     private init() {}
     init?(_ packed: Data) {
-        guard packed.count == 18 else { return nil }
+        let extended = packed.count == Self.extendedSize
+        guard extended || packed.count == Self.legacySize else { return nil }
         let bytes = Array(packed)
         for i in entries.indices {
             guard let action = BindingAction(rawValue: bytes[i*3]) else { return nil }
             let rgb = Wire.read(bytes, i*3+1, 2)
             guard rgb <= 0x8000 else { return nil }
-            entries[i] = Entry(action: action, color: rgb == 0x8000 ? nil : LightColor(packed: UInt16(rgb)))
+            let at = Self.legacySize + i*2
+            let shortcut = extended ? KeyShortcut(modifiers: bytes[at], usage: bytes[at+1]) : KeyShortcut()
+            guard action == .shortcut ? shortcut.isValid : shortcut == KeyShortcut() else { return nil }
+            entries[i] = Entry(action: action, color: rgb == 0x8000 ? nil : LightColor(packed: UInt16(rgb)), shortcut: shortcut)
         }
     }
     subscript(_ position: BoardPosition, _ key: BoardKey) -> Entry {
@@ -198,6 +242,17 @@ struct DeviceBindings: Equatable {
             $0.append($1.action.rawValue)
             $0.append(Wire.le(UInt32($1.color?.packed ?? 0x8000), 2))
         }
+    }
+    var canSave: Bool { entries.allSatisfy { $0.action != .shortcut || $0.shortcut.isValid } }
+    func frames(supportsShortcuts: Bool) -> [Data] {
+        guard supportsShortcuts else { return [frame] }
+        let shortcuts = entries.reduce(into: Data([17,0])) {
+            $0.append($1.shortcut.modifiers)
+            $0.append($1.shortcut.usage)
+        }
+        var layout = frame
+        layout[0] = 18
+        return [shortcuts, layout]
     }
 }
 
@@ -363,7 +418,9 @@ enum Wire {
     static func setVoiceMode(_ mode: DeviceVoiceMode) -> Data { Data([10, 0, 1, mode.rawValue]) }
     static func setKey1(_ action: DeviceKey1) -> Data { Data([10, 0, 2, action.rawValue]) }
     static func readLights(_ page: UInt8) -> Data { Data([12, 0, page]) }
-    static func readBindings(_ page: UInt8) -> Data { Data([15, 0, page]) }
+    static func readBindings(_ page: UInt8, supportsShortcuts: Bool = false) -> Data {
+        Data([supportsShortcuts ? 19 : 15, 0, page])
+    }
     static let heartbeat = Data([13, 0])
     static let probeFastTyping = Data([16, 0])
     static let fastUnicodeSpeed: UInt8 = 3

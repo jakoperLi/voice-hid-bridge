@@ -39,25 +39,25 @@ struct KeyBindingsView: View {
     }
 
     private var outputOptions: some View {
-        let network = model.settings.engine.allowsNetwork
+        let previewOnly = model.settings.engine.previewOnly
         return VStack(alignment: .leading, spacing: 8) {
             Label("听写输出", systemImage: "keyboard")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(ink)
                 .accessibilityAddTraits(.isHeader)
-            Picker("用实体键停录后", selection: Binding(get: { !network && model.direct }, set: { model.direct = $0 })) {
+            Picker("用实体键停录后", selection: Binding(get: { !previewOnly && model.direct }, set: { model.direct = $0 })) {
                 Text("先在 Mac 预览").tag(false)
                 Text("直接打字").tag(true)
             }
-            .disabled(network)
-            hint(network
+            .disabled(previewOnly)
+            hint(previewOnly
                  ? "Apple 联网测试只在 Mac 显示预览。"
                  : model.direct
                  ? "识别完成后，打到 DualKey USB 所连接电脑的光标处。"
                  : "文字留在 Mac，可先修改，再点「打字 · 不回车」。")
             Divider()
-            Toggle("允许用录音键发回车", isOn: Binding(get: { !network && model.commit }, set: { model.commit = $0 }))
-                .disabled(network || model.isWorking || (model.state?.authorized == true && model.state?.stage != 0))
-            if !network { hint(enterHint) }
+            Toggle("允许用录音键发回车", isOn: Binding(get: { !previewOnly && model.commit }, set: { model.commit = $0 }))
+                .disabled(previewOnly || model.isWorking || (model.state?.authorized == true && model.state?.stage != 0))
+            if !previewOnly { hint(enterHint) }
         }.modifier(BindingCard())
     }
 
@@ -113,6 +113,7 @@ struct KeyBindingsView: View {
 
     private func keycap(_ boardKey: BoardKey) -> some View {
         let assigned = saved.action(position, boardKey, state: model.state)
+        let label = assigned == .shortcut ? saved[position, boardKey].shortcut.label : assigned.label
         let empty = assigned == .unassigned
         let illumination = saved[position, boardKey].color ?? assigned.defaultColor(palette: model.lights?.palette ?? .defaults, state: model.state)
         let tint = !empty && illumination?.isOff == false ? illumination.map(displayColor) : nil
@@ -127,7 +128,7 @@ struct KeyBindingsView: View {
                     Capsule().fill(tint ?? .white.opacity(0.18)).frame(width: 16, height: 3)
                         .shadow(color: tint?.opacity(0.85) ?? .clear, radius: 3)
                 }.foregroundStyle(.white.opacity(0.72))
-                Text(assigned.label).font(.system(size: 11, weight: .semibold))
+                Text(label).font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(empty ? 0.53 : 0.98))
                     .lineLimit(1).minimumScaleFactor(0.84)
             }
@@ -137,7 +138,7 @@ struct KeyBindingsView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(position.label) \(boardKey.label)：\(assigned.label)")
+        .accessibilityLabel("\(position.label) \(boardKey.label)：\(label)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
@@ -154,14 +155,17 @@ struct KeyBindingsView: View {
                 Picker("动作", selection: Binding(get: { entry.action }, set: { value in
                     var next = entry; next.action = value
                     if value == .unassigned { next.color = nil }
+                    if value != .shortcut { next.shortcut = KeyShortcut() }
                     edit(next)
                 })) {
-                    ForEach(BindingAction.allCases, id: \.self) { option in
+                    ForEach(BindingAction.allCases.filter { $0 != .shortcut || model.radio.supportsShortcuts }, id: \.self) { option in
                         Text(option == .factory ? "默认 · \(DeviceBindings.defaults.action(position, key, state: model.state).label)" : option.label)
                             .tag(option)
                     }
                 }
                 if !action.guidance.isEmpty { hint(action.guidance) }
+                if action == .shortcut { shortcutEditor }
+                else if !model.radio.supportsShortcuts { hint("自定义快捷键需要固件 2.09。") }
                 voiceModePicker
                 if action != .unassigned { colorEditor }
                 else { hint("未分配的键在图中显示灰色。") }
@@ -180,6 +184,29 @@ struct KeyBindingsView: View {
                 hint(!connected ? model.link : model.savingDevice ? "正在保存…" : "正在读取设备上的按键配置…")
             }
         }.modifier(BindingCard())
+    }
+
+    private var shortcutEditor: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                ForEach(KeyShortcut.Modifier.allCases, id: \.self) { modifier in
+                    Toggle(modifier.label, isOn: Binding(get: { entry.shortcut.modifiers & modifier.rawValue != 0 }, set: { enabled in
+                        var next = entry
+                        if enabled { next.shortcut.modifiers |= modifier.rawValue }
+                        else { next.shortcut.modifiers &= ~modifier.rawValue }
+                        edit(next)
+                    })).toggleStyle(.checkbox)
+                }
+            }
+            Picker("发送的键", selection: Binding(get: { entry.shortcut.usage }, set: { usage in
+                var next = entry
+                next.shortcut.usage = usage
+                edit(next)
+            })) {
+                Text("请选择").tag(UInt8(0))
+                ForEach(KeyShortcut.keys, id: \.usage) { key in Text(key.label).tag(key.usage) }
+            }
+        }.controlSize(.small)
     }
 
     @ViewBuilder private var voiceModePicker: some View {

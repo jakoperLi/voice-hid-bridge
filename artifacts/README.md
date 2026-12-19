@@ -4,6 +4,8 @@
 
 | 当前文件 | 内容 |
 | --- | --- |
+| `DualKey-Voice-2.09.zip` | Mac App 1.19 和 C147 固件 2.09，支持逐键设置自定义快捷键 |
+| `m5stack-dualkey-voice-2.09/` | C147 固件镜像、调试文件和 `SHA256SUMS` |
 | `DualKey-Voice-Mac-1.18.zip` | 单独更新 Mac App：通过 DualKey USB 打字，保留标点计数及 Apple 中文补标点选项 |
 | `DualKey-Voice-Mac-1.16.zip` | 单独更新 Mac App；录音键提交默认开启 |
 | `DualKey-Voice-Mac-1.15.zip` | 只更新 Mac App 的自动标点；继续使用 2.08 固件 |
