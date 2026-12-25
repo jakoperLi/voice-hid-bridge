@@ -33,7 +33,7 @@ struct ConsoleView: View {
         case .appleLocal: "Apple 本机"
         case .appleNetwork: "Apple 联网测试"
         case .whisper: "Whisper 本机"
-        case .openAI: "OpenAI 在线"
+        case .openAI: "OpenAI · " + model.dictationMode.title
         }
     }
 
@@ -151,11 +151,11 @@ struct ConsoleView: View {
             previewEditor
             HStack(spacing: 8) {
                 Button(action: model.recordFromUI) {
-                    Label(model.recording ? "停录并预览" : "录音", systemImage: model.recording ? "stop.fill" : "mic.fill")
+                    Label(model.recording ? "停止录音" : (model.settings.engine == .openAI && model.dictationMode == .type ? "录音并打字" : "录音"), systemImage: model.recording ? "stop.fill" : "mic.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(model.recording ? .red : accent)
-                .disabled(model.recognizing || model.sending != nil)
+                .disabled(!model.recording && (model.recognizing || model.sending != nil))
                 if model.isWorking {
                     Button("取消", action: model.cancel).buttonStyle(.bordered)
                 }
@@ -198,6 +198,7 @@ struct ConsoleView: View {
                     .background(ink.opacity(0.10), in: Capsule())
             }
             TextEditor(text: $model.preview)
+                .disabled(model.usingPhrases)
                 .font(.system(size: 15))
                 .scrollContentBackground(.hidden)
                 .padding(7)
@@ -205,7 +206,7 @@ struct ConsoleView: View {
                 .background(Color(nsColor: .textBackgroundColor).opacity(0.76), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(alignment: .topLeading) {
                     if model.preview.isEmpty {
-                        Text("录音结束后，文字会出现在这里。\n可以先修改，再发送。")
+                        Text(model.settings.engine == .openAI && model.dictationMode != .whole ? "停顿后，识别结果会逐句显示。" : "录音结束后，文字会出现在这里。\n可以先修改，再发送。")
                             .font(.callout).foregroundStyle(.secondary)
                             .padding(.top, 13).padding(.horizontal, 13)
                             .allowsHitTesting(false).accessibilityHidden(true)
@@ -320,7 +321,21 @@ struct ConsoleView: View {
 
     private var openAISettings: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("每次停录后将录音上传至 OpenAI，按 API 用量计费。中文模式支持中英混说，不读取离线词表。重启后恢复本机引擎。")
+            Picker("输出方式", selection: $model.dictationMode) {
+                ForEach(DictationMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented).disabled(model.isWorking)
+            if model.dictationMode != .whole {
+                Text(model.dictationMode == .preview
+                     ? "停顿约 0.6 秒后识别，逐句显示在 Mac 上，不自动打字。"
+                     : "从 App 或实体键启动都会逐句打到 USB 电脑的光标处，不回车。请保持目标窗口聚焦，取消不会撤回已打出的字。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if model.dictationMode == .type && model.state?.authorized == true && !model.partSupport {
+                    Text("旧固件请用 App 的「录音并打字」。实体键启动时只逐句预览，停录后整段打字。")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text("录音会按所选方式分段或整段上传至 OpenAI，按 API 用量计费。重启后恢复本机引擎。")
                 .font(.caption).foregroundStyle(.secondary)
             SecureField("OpenAI API Key", text: $model.settings.openAIKey)
                 .disabled(model.isWorking)

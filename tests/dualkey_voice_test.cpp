@@ -42,8 +42,9 @@ struct Rig {
     else press(submit?780:100);
     assert(c.stage()==Finalizing);
   }
-  Result text(const std::string& text, uint32_t id, bool badcrc=false, uint8_t strategy=1, uint8_t speed=0) {
-    auto f=packet(Begin,id,14); writeLE(f.data()+6,uint32_t(text.size()),2);
+  Result text(const std::string& text, uint32_t id, bool badcrc=false, uint8_t strategy=1, uint8_t speed=0, uint32_t parent=0) {
+    auto f=packet(parent ? BeginPart : Begin,id,parent ? 18 : 14);
+    if (parent) writeLE(f.data()+14,parent,4); writeLE(f.data()+6,uint32_t(text.size()),2);
     writeLE(f.data()+8,crc32((const uint8_t*)text.data(),text.size()) ^ badcrc,4); f[12]=strategy; f[13]=speed;
     const auto start=tx(f); if (start!=Okay) return start;
     for (size_t i=0;i<text.size();i+=12) {
@@ -67,6 +68,24 @@ struct Rig {
 };
 
 int main(int argc,char** argv) {
+  for (auto mode : {Hold,Toggle}) {
+    Rig h(mode); h.configure(true); h.start();
+    const auto parent=h.job();
+    assert(h.tx({ProbeParts,1})==Okay);
+    assert(h.text("a",0x80000001,false,1,0,parent+1)==BadState);
+    assert(h.text("a",0x80000001,false,1,0,parent)==Okay);
+    assert(h.text("a",0x80000002,false,1,0,parent)==BadState);
+    h.step(200);
+    assert(h.c.stage()==Recording && h.job()==parent && h.usb.keys(4)==1);
+    assert(h.text("a",0x80000001,false,1,0,parent)==BadState);
+    assert(h.text("中文",0x80000002,false,1,0,parent)==Okay);
+    h.stop(); h.step(2500);
+    assert(h.c.stage()==Finalizing && h.job()==parent);
+    assert(h.text("b",0x80000003,false,1,0,parent)==Okay);
+    h.step(200);
+    assert(h.tx(h.packet(Skip,parent,7))==Okay);
+    assert(h.c.stage()==Idle && h.usb.keys(kEnter)==0 && h.usb.keys(5)==1);
+  }
   if (argc==3 && std::string(argv[1])=="--typing-fixture") {
     Rig h(Hold); h.start(); h.stop(); h.from(argv[2]); h.step(25000);
     assert(h.c.stage()==Idle && h.c.draft() && h.usb.keys(kEnter)==0);

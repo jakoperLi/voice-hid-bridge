@@ -6,15 +6,23 @@
 - `firmware/`：C147 合版镜像及 `SHA256SUMS`。升级时在源码工程内用 `scripts/upload-dualkey-voice.sh`，它会在烧录前校验镜像。不要把镜像烧到全尺寸 ESP-KeyBoard，也不要用整片合并镜像代替日常升级。
 - `docs/dualkey-voice-protocol.md`：Mac 到 DualKey 的 BLE 协议，供维护时查阅。
 
+## 分句听写
+
+在「设置 → 通用 → OpenAI 在线」选择输出方式。默认「整段识别」沿用停录后上传的流程。「逐句预览」只在 Mac 显示结果。「逐句打字」会在录音时把每句输入到 USB 主机当前光标处。请保持目标窗口聚焦，已输入的文字无法撤回，不要再次发送全部预览。
+
+分句模式继续使用 `gpt-transcribe`。停顿约 0.6 秒后分段，连续说话约 12 秒会强制切分，停录时处理末句。分段依赖音量，噪声和说话习惯会影响断句。每段独立上传并按顺序识别，沿用语言和已启用的行业词表。录音上限 110 秒。取消会停止剩余任务，已经上传的音频仍可能计费。
+
+从 Mac 点「录音并打字」可使用现有键盘固件。从实体键开始录音时，边录边打需要 C147 固件 2.10 或带分句支持的 S3 固件。旧固件会逐句预览，停录后整段发送。分句模式按所选输出方式执行，优先于设备页原有的听写输出设置。
+
 ## 使用包内的固件镜像
 
-首次烧录前，用源码工程的 `bash scripts/setup.sh` 安装工具，并按源码中的 `docs/flashing.md` 核对型号、读取和保留旧固件备份。将包内 `firmware/` 整个复制成源码工程下的 `artifacts/m5stack-dualkey-voice-2.09/`（目录中直接放 `SHA256SUMS` 与四个 `.bin` 文件）。语音固件 2.09 若已刷入，不用重复这一步。
+首次烧录前，用源码工程的 `bash scripts/setup.sh` 安装工具，并按源码中的 `docs/flashing.md` 核对型号、读取和保留旧固件备份。将包内 `firmware/` 整个复制成源码工程下的 `artifacts/m5stack-dualkey-voice-2.10/`（目录中直接放 `SHA256SUMS` 与四个 `.bin` 文件）。语音固件 2.10 若已刷入，不用重复这一步。
 
 将拨档居中，拔下 USB，按住远离挂绳孔的 Key1 插回，插好后松手。确认新出现的 `/dev/cu.usbmodem…` 端口属于 C147，再运行下列命令，把示例串口替换成实际值：
 
 ```sh
 PORT=/dev/cu.usbmodemACTUAL
-bash scripts/upload-dualkey-voice.sh "$PORT" 2.09
+bash scripts/upload-dualkey-voice.sh "$PORT" 2.10
 ```
 
 写入校验完成后，保持中档，不按键拔插，确认设备重新出现为 `DualKey C147 Voice Bridge` 标准 USB 键盘。

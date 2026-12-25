@@ -167,11 +167,14 @@ class TextBridge {
       case RecordAck: case Skip:
         if (!shortcuts) return BadFrame;
         break;
+      case BeginPart:
+        if (!shortcuts) return BadFrame;
+        [[fallthrough]];
       case Begin: case Chunk: case End:
-        if (held || !online) return Unavailable;
+        if ((held && (!voiceHeld || p[0] == Begin)) || !online) return Unavailable;
         if (n < 6 || (!(p[5] & 0x80) && (!shortcuts || !readLE(p.data()+2,4)))) return BadFrame;
         break;
-      case Cancel: case Heartbeat: case ProbeFastTyping: break;
+      case Cancel: case Heartbeat: case ProbeFastTyping: case ProbeParts: break;
       default: return BadFrame;
     }
     return controller.input(p.data(),n,now,caps,true);

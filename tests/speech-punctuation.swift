@@ -3,6 +3,29 @@ import Foundation
 @main
 enum SpeechPunctuationTests {
     static func main() throws {
+        var detector = PauseDetector(rate: 16000)
+        var parts = [[Float]]()
+        let speech = [Float](repeating: 0.08, count: 8000)
+        let silence = [Float](repeating: 0, count: 9600)
+        detector.append(silence + silence) { parts.append($0) }
+        detector.append(speech + silence.dropLast(1)) { parts.append($0) }
+        precondition(parts.isEmpty)
+        detector.append([0] + speech + silence.prefix(3000) + speech) { parts.append($0) }
+        precondition(parts.count == 1)
+        detector.finish { parts.append($0) }
+        detector.finish { parts.append($0) }
+        precondition(parts.count == 2 && parts[1].filter { $0 != 0 }.count == 16000)
+        detector.append([Float](repeating: 0.08, count: 16000*12+1600)) { parts.append($0) }
+        precondition(parts.count == 3 && parts[2].count == 16000*12)
+        detector.finish { parts.append($0) }
+        precondition(parts.count == 4)
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: wav) }
+        for part in parts {
+            try PhraseDictation.write(part, rate: 16000, file: wav)
+            try Speech.checkAudio(wav)
+        }
+        print("Pause detection, short pauses, continuous speech, final flush and WAV validation passed")
         var settings = VoiceSettings.defaults()
         settings.engine = .openAI
         settings.vocabulary = "private-term"

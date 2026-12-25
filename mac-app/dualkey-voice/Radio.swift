@@ -43,6 +43,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var onBindings: (DeviceBindings?) -> Void = { _ in }
     var onBindingsUnavailable: (Bool) -> Void = { _ in }
     private(set) var status: WireStatus?
+    private(set) var supportsParts = false
     private(set) var supportsFastUnicode = false
     // Try the extended keyboard layout first. Unrecognized opcodes fall back to the original layout.
     private(set) var supportsShortcuts = true
@@ -145,6 +146,13 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         }
     }
     private func beginSession(_ message: String) {
+        send([Data([21, 0])]) { [weak self] code in
+            guard let self, self.status?.authorized == true else { return }
+            self.supportsParts = code == 0
+            self.checkTypingSpeed(message)
+        }
+    }
+    private func checkTypingSpeed(_ message: String) {
         // Query once per connection before exposing it to the App. Older
         // firmware acknowledges an unknown opcode with BadFrame.
         send([Wire.probeFastTyping]) { [weak self] code in
@@ -413,7 +421,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     private func invalidateTransfers() {
         let job = active, queued = queuedAfterHeartbeat
-        active = nil; queuedAfterHeartbeat = nil; status = nil; sessionAuthorized = false; supportsFastUnicode = false
+        active = nil; queuedAfterHeartbeat = nil; status = nil; sessionAuthorized = false; supportsFastUnicode = false; supportsParts = false
         onStatus(nil)
         job?.finished(7)
         queued?.finished(7)

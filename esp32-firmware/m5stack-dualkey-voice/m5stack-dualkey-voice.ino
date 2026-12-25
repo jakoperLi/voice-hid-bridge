@@ -228,7 +228,7 @@ void setup() {
   analogSetPinAttenuation(kSwitchConfig, ADC_11db); analogSetPinAttenuation(kSwitchReserved, ADC_11db);
   pinMode(kLedPower,OUTPUT); digitalWrite(kLedPower,HIGH);
   leds.begin(); leds.clear(); leds.show();
-  USB.productName("DualKey C147 Voice Bridge"); USB.firmwareVersion(0x0209);
+  USB.productName("DualKey C147 Voice Bridge"); USB.firmwareVersion(0x0210);
   USB.usbClass(0); USB.usbSubClass(0); USB.usbProtocol(0); USB.webUSB(false); USB.onEvent(onUSB);
   usb_ok=keyboard.begin() && USB.begin();
 

@@ -20,6 +20,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var bindingsUnavailable = false
     @Published private(set) var savingDevice = false
     @Published private(set) var deviceNotice = ""
+    @Published var dictationMode: DictationMode = .whole {
+        didSet { prefs.set(dictationMode.rawValue, forKey: "dictationMode") }
+    }
+    private var phrases: PhraseDictation?
+    var usingPhrases: Bool { phrases != nil }
+    var partSupport: Bool { radio.supportsParts }
     @Published var recording = false
     @Published var recognizing = false
     @Published var sending: UInt32?
@@ -90,6 +96,7 @@ final class AppModel: ObservableObject {
                                  supplementChinesePunctuation: prefs.bool(forKey: "supplementChinesePunctuation"),
                                  engine: offlineEngine,
                                  openAIVocabulary: prefs.string(forKey: "openAIVocabulary") ?? "")
+        dictationMode = DictationMode(rawValue: prefs.integer(forKey: "dictationMode")) ?? .whole
         direct = prefs.bool(forKey: "direct")
         commit = prefs.object(forKey: "recordingKeySubmit") as? Bool ?? true
         gap = prefs.object(forKey: "gap") as? Bool ?? true
@@ -127,6 +134,7 @@ final class AppModel: ObservableObject {
         prefs.set(Int(dualKeyStrategy), forKey: "strategy"); prefs.set(Int(typingPace.rawValue), forKey: "typingPace")
     }
     func shutdown() {
+        phrases?.cancel(); phrases = nil
         cancelInference?.cancel(); recordingLimit?.cancel()
         recorder?.recorder.stop(); recorder = nil; radio.shutdown()
     }
@@ -228,6 +236,7 @@ final class AppModel: ObservableObject {
         }
     }
     func recordFromUI() {
+        if phrases != nil { finishPhrases(); return }
         if recorder != nil { stop(allowSend: false) } else { start(job: nil) }
     }
     @Published private(set) var testingConnection = false
@@ -277,6 +286,7 @@ final class AppModel: ObservableObject {
         send(text: preview, job: nil)
     }
     func cancel() {
+        if phrases != nil { abortPhrases("已取消听写。"); return }
         cancelInference?.cancel(); cancelInference = nil
         micRequest = nil; inference = nil; inferenceJob = nil; recognizing = false
         if testingConnection {
@@ -289,6 +299,128 @@ final class AppModel: ObservableObject {
         radio.cancel(); notice = "已请求停止。已打进目标的文字需要手动检查。"
     }
 
+    private func startPhrases(job: UInt32?, config: VoiceSettings, mode: DictationMode) throws {
+        let typing = mode == .type
+        let fallback = typing && job != nil && !radio.supportsParts
+        if typing {
+            guard let state, state.authorized, state.usb, canType(in: state),
+                  (job != nil || state.stage == 0) else {
+                throw WireError.message("逐句打字需要已连接的 USB 键盘。也可选择「逐句预览」。")
+            }
+        }
+        let run = PhraseDictation(job: job, config: config, live: typing && !fallback,
+                                  fallback: fallback, strategy: strategy)
+        run.onResult = { [weak self, weak run] result in
+            guard let self, let run, self.phrases === run else { return }
+            switch result {
+            case .failure(let error): self.abortPhrases(error.localizedDescription)
+            case .success(let text):
+                let separator = !run.transcript.isEmpty && self.gap ? " " : ""
+                run.transcript += separator + text
+                self.preview = run.transcript
+                if run.live { run.pending.append(text) }
+                self.pumpPhrases()
+            }
+        }
+        run.onDrain = { [weak self, weak run] in
+            guard let self, let run, self.phrases === run else { return }
+            run.drained = true
+            self.pumpPhrases()
+        }
+        try run.start()
+        phrases = run
+        recording = true
+        notice = fallback ? "旧固件将逐句预览，松开后整段打字。" : "分句录音中，停顿约 0.6 秒开始识别。"
+        if let job {
+            guard radio.send([Wire.op(4, job)], finished: { [weak self, weak run] result in
+                guard let self, let run, self.phrases === run, result != 0 else { return }
+                self.abortPhrases(Wire.describe(result))
+            }) else { abortPhrases("蓝牙忙，无法开始录音。"); return }
+        }
+        let limit = DispatchWorkItem { [weak self, weak run] in
+            guard let self, let run, self.phrases === run else { return }
+            self.finishPhrases()
+        }
+        recordingLimit = limit
+        DispatchQueue.main.asyncAfter(deadline: .now()+110, execute: limit)
+    }
+
+    private func finishPhrases() {
+        guard let run = phrases, recording else { return }
+        recordingLimit?.cancel()
+        recording = false
+        recognizing = true
+        notice = "正在处理最后几句…"
+        run.finish()
+    }
+
+    private func abortPhrases(_ message: String) {
+        guard let run = phrases else { return }
+        phrases = nil
+        run.cancel()
+        recordingLimit?.cancel()
+        recording = false
+        recognizing = false
+        let cancelBoard = sending != nil || (run.job != nil && state?.job == run.job)
+        sending = nil
+        if cancelBoard { radio.cancel() }
+        notice = message + (run.live ? " 已输入的内容不会撤回，请核对目标窗口。" : "")
+    }
+
+    private func pumpPhrases() {
+        guard let run = phrases else { return }
+        if run.job != nil || run.live {
+            guard let s = state, s.authorized, s.usb, canType(in: s), strategy == run.strategy else {
+                abortPhrases("键盘连接或输入设置已改变，已停止。"); return
+            }
+            if let parent = run.job {
+                guard s.job == parent, (1...3).contains(s.stage) else {
+                    abortPhrases("键盘已中止听写。"); return
+                }
+                if s.stage == 3 { finishPhrases() }
+                if s.stage == 1 { return }
+            } else if s.stage != 0 && (sending == nil || sending != s.job) {
+                abortPhrases("键盘已开始其他任务。"); return
+            }
+            if let id = sending {
+                guard s.lastJob == id else { return }
+                sending = nil
+                lastOutcome = id
+                guard s.result == 0 else { abortPhrases(Wire.describe(s.result)); return }
+                run.sent += 1
+                notice = "已输出第 \(run.sent) 段。"
+            }
+            guard !radio.busy else { return }
+            if let text = run.pending.first {
+                let id = radio.manualID()
+                do {
+                    let frames = try Wire.phraseFrames(text, id: id, parent: run.job, strategy: run.strategy,
+                        speed: typingPace.wireValue(supportsFastUnicode: radio.supportsFastUnicode),
+                        space: gap && s.draft)
+                    sending = id
+                    run.pending.removeFirst()
+                    guard radio.send(frames, finished: { [weak self, weak run] result in
+                        guard let self, let run, self.phrases === run, result != 0 else { return }
+                        self.abortPhrases(Wire.describe(result))
+                    }) else { abortPhrases("蓝牙传输未启动。"); return }
+                } catch { abortPhrases(error.localizedDescription) }
+                return
+            }
+        }
+        guard run.drained else { return }
+        phrases = nil
+        recognizing = false
+        if let parent = run.job {
+            if run.fallback && !run.transcript.isEmpty && state?.stage == 3 {
+                send(text: run.transcript, job: parent)
+                return
+            }
+            skip(parent, failed: run.transcript.isEmpty)
+        }
+        notice = run.transcript.isEmpty ? "没有检测到语音。" :
+            run.live ? "已逐句输出 \(run.sent) 段，请核对目标窗口。" : "逐句识别完成，文字已留在预览。"
+    }
+
     private func start(job: UInt32?) {
         if isWorking || micRequest != nil || (job != nil && radio.busy) {
             if !isWorking && micRequest == nil {
@@ -297,6 +429,7 @@ final class AppModel: ObservableObject {
             if let job { skip(job, failed: true) }; return
         }
         let config = settings
+        let mode = config.engine == .openAI ? dictationMode : .whole
         do { try config.validate() } catch {
             notice = error.localizedDescription; if let job { skip(job, failed: true) }; return
         }
@@ -313,6 +446,10 @@ final class AppModel: ObservableObject {
                 if let job { self.skip(job, failed: true) }; return
             }
             do {
+                if mode != .whole {
+                    try self.startPhrases(job: job, config: config, mode: mode)
+                    return
+                }
                 let session = try Recording(job: job, settings: config)
                 guard session.recorder.prepareToRecord(), session.recorder.record() else {
                     throw WireError.message("麦克风录音未启动")
@@ -449,6 +586,10 @@ final class AppModel: ObservableObject {
             s3Strategy = next
             notice = "S3 已切换到\(encodingName)，下次发送生效。"
         }
+        if let run = phrases, run.job != nil || run.live {
+            pumpPhrases()
+            if s?.authorized == true { return }
+        }
         guard let s, s.authorized else {
             if paletteDraft != nil { paletteDraft = nil }
             configured = nil; handledJob = nil; cancellationStatus = nil; lastOutcome = nil; linkEpoch = UUID()
@@ -488,7 +629,7 @@ final class AppModel: ObservableObject {
             }
         }
         if s.isESPKeyboard { return }
-        let value = commit && !settings.engine.previewOnly
+        let value = commit && !settings.engine.previewOnly && !(settings.engine == .openAI && dictationMode != .whole)
         if s.stage == 0 && !radio.busy && (configured != value || s.configuredEnter != value) {
             radio.send([Data([3,0,value ? 1 : 0])]) { [weak self] r in
                 if r == 0 {

@@ -2,7 +2,7 @@
 
 在 Mac 上听写，通过蓝牙把文字发给 M5Stack Chain DualKey（C147），再由 DualKey 以标准 USB 键盘向目标电脑打字。公司瘦客户端和 CentOS 无需安装软件或接入 Mac 的网络。
 
-当前构建是 **Mac App 1.23 + C147 固件 2.09**，支持 OpenAI 在线转写和逐键设置自定义快捷键。识别默认开启自动标点，USB 打字速度默认选「自动」。中文快档通过 Docker 的 GTK 和 VTE 回放。详见[兼容性与验收](docs/compatibility.md)。
+当前构建是 **Mac App 1.24 + C147 固件 2.10**，支持 OpenAI 分句听写和逐键设置自定义快捷键。识别默认开启自动标点，USB 打字速度默认选「自动」。中文快档通过 Docker 的 GTK 和 VTE 回放。详见[兼容性与验收](docs/compatibility.md)。
 
 ![DualKey Voice：每个拨档各自设置键位和颜色](docs/images/dualkey-bindings-1.11.png)
 

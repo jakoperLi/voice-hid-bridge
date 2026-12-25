@@ -17,7 +17,7 @@ enum Mode : uint8_t { Unknown, Hold, Toggle, Configuration, Reserved };
 enum Position : uint8_t { InvalidPosition, Center, LeftConfig, RightReserved };
 enum Stage : uint8_t { Idle, Starting, Recording, Finalizing, Receiving, Typing, Entering };
 enum Result : uint8_t { Okay, Denied, BadFrame, BadState, Encoding, USBError, Cancelled, Timeout, Empty, Unavailable, StorageError };
-enum Op : uint8_t { Authenticate = 1, Enroll, Configure, RecordAck, Skip, Begin, Chunk, End, Cancel, SetKey, SetLights, ReadLights, Heartbeat, SetBindings, ReadBindings, ProbeFastTyping, StageShortcuts, SetShortcutBindings, ReadShortcutBindings };
+enum Op : uint8_t { Authenticate = 1, Enroll, Configure, RecordAck, Skip, Begin, Chunk, End, Cancel, SetKey, SetLights, ReadLights, Heartbeat, SetBindings, ReadBindings, ProbeFastTyping, StageShortcuts, SetShortcutBindings, ReadShortcutBindings, ProbeParts = 21, BeginPart };
 enum KeyField : uint8_t { VoiceModeField = 1, Key1Field };
 enum Key1Action : uint8_t { RepeatBackspace = 1, SingleBackspace, NoBackspace };
 enum Light : uint8_t { Off, HoldLight, ToggleLight, ConnectedLight, PairLight,
@@ -210,7 +210,8 @@ class Controller {
     ack_ = seq; ack_result_ = r; page_ = UINT8_MAX;
   }
   void interrupt(Result why) {
-    if (stage_ == Typing || stage_ == Entering || eraseActive()) runner_.cancel();
+    if (stage_ == Typing || part_ == Typing || stage_ == Entering || eraseActive()) runner_.cancel();
+    part_ = Idle;
     enter_down_ = false; erase_ = ErasePhase::Idle;
     shortcut_commit_seq_ = 0;
     if (stage_ != Idle) finish(why);
@@ -337,7 +338,7 @@ class Controller {
     if (n < 2 || n > kPacket) return BadFrame;
     // The transport renews the link lease on success. A heartbeat never touches a job or HID state.
     if (p[0] == Heartbeat) return n == 2 && p[1] != 0 ? Okay : BadFrame;
-    if (p[0] == ProbeFastTyping) return n == 2 && p[1] != 0 ? Okay : BadFrame;
+    if (p[0] == ProbeFastTyping || p[0] == ProbeParts) return n == 2 && p[1] != 0 ? Okay : BadFrame;
     if (p[0] == Configure) {
       if (n != 3 || p[2] > 1) return BadFrame;
       if (stage_ != Idle) return BadState;
@@ -356,28 +357,40 @@ class Controller {
         if (stage_ == Starting) transition(Recording, now);
         return Okay;
       case Skip:
-        if (n != 7 || !id || id != job_ || stage_ < Starting || stage_ > Finalizing) return BadState;
+        if (part_ != Idle || n != 7 || !id || id != job_ || stage_ < Starting || stage_ > Finalizing) return BadState;
         if (p[6]) draft_ = false;
         finish(p[6] ? Empty : Okay); return Okay;
+      case BeginPart:
       case Begin: {
-        if (n != 14 || !id || p[12] > (allowMacHex ? 3 : 2) || p[13] > kFastUnicodeSpeed) return BadFrame;
+        // Keep the parent recording job visible while a single child owns
+        // the existing receive buffer and USB scheduler.
+        const bool part = p[0] == BeginPart;
+        if (part_ != Idle) return BadState;
+        if (n != (part ? 18 : 14) || !id || p[12] > (allowMacHex ? 3 : 2) || p[13] > kFastUnicodeSpeed) return BadFrame;
         const bool manual = (id & 0x80000000u) != 0;
         const auto length = readLE(p+6, 2);
-        if (manual && (stage_ != Idle || id <= last_manual_)) return BadState;
+        if (part) {
+          if (!manual || id <= last_manual_ || readLE(p+14,4) != job_ ||
+              (stage_ != Recording && stage_ != Finalizing)) return BadState;
+        } else if (manual && (stage_ != Idle || id <= last_manual_)) return BadState;
         if (!manual && (stage_ != Finalizing || id != job_)) return BadState;
         if (!length || length > kMaxText || eraseActive()) return BadFrame;
-        if (manual) { last_manual_ = id; job_ = id; submit_after_ = false; }
+        if (manual) { last_manual_ = id; if (!part) job_ = id; submit_after_ = false; }
         size_ = length; crc_ = readLE(p+8, 4); strategy_ = static_cast<bridge::Mode>(p[12]);
-        speed_ = p[13]; received_ = 0; transition(Receiving, now); return Okay;
+        speed_ = p[13]; received_ = 0;
+        if (part) { part_ = Receiving; partAt_ = now; }
+        else transition(Receiving, now);
+        return Okay;
       }
       case Chunk:
-        if (stage_ != Receiving || id != job_) return BadState;
+        if (part_ == Receiving ? id != last_manual_ : (stage_ != Receiving || id != job_)) return BadState;
         if (n <= 8 || readLE(p+6, 2) != received_ || n-8 > size_t(size_-received_)) {
           draft_ = false; finish(BadFrame); return BadFrame;
         }
-        std::memcpy(bytes_.data()+received_, p+8, n-8); received_ += n-8; since_ = now; return Okay;
+        std::memcpy(bytes_.data()+received_, p+8, n-8); received_ += n-8;
+        (part_ == Receiving ? partAt_ : since_) = now; return Okay;
       case End: {
-        if (stage_ != Receiving || id != job_) return BadState;
+        if (part_ == Receiving ? id != last_manual_ : (stage_ != Receiving || id != job_)) return BadState;
         Result error = Encoding;
         std::u32string text;
         std::vector<bridge::Stroke> plan;
@@ -387,7 +400,8 @@ class Controller {
         if (n != 6 || received_ != size_ || crc_ != crc32(bytes_.data(), size_)) error = BadFrame;
         else if (!caps && decode(bytes_.data(), size_, text) && bridge::encode(text.c_str(), strategy_, plan, settle)) {
           if (!eraseActive() && runner_.clearFault() && runner_.start(std::move(plan), timing, now)) {
-            transition(Typing, now); return Okay;
+            if (part_ == Receiving) part_ = Typing; else transition(Typing, now);
+            return Okay;
           }
           error = USBError;
         }
@@ -430,7 +444,7 @@ class Controller {
       return;
     }
     const Action actions[]{action(0), action(1)};
-    if (stage_ != Idle && stage_ != Starting && stage_ != Recording) {
+    if (part_ != Idle || (stage_ != Idle && stage_ != Starting && stage_ != Recording)) {
       for (size_t i=0; i<2; ++i) if (raw[i] && (actions[i] == RepeatErase || actions[i] == SingleErase)) {
         interrupt(Cancelled); return;
       }
@@ -440,7 +454,7 @@ class Controller {
       if (key1 || key2 || key1_.value || key2_.value) return;
       armed_ = true;
     }
-    if ((stage_ == Starting && now-since_ >= 8000) || (stage_ == Recording && now-since_ >= 120000) ||
+    if ((part_ == Receiving && now-partAt_ >= 5000) || (stage_ == Starting && now-since_ >= 8000) || (stage_ == Recording && now-since_ >= 120000) ||
         (stage_ == Finalizing && now-since_ >= 90000) || (stage_ == Receiving && now-since_ >= 5000)) {
       interrupt(Timeout); return;
     }
@@ -498,13 +512,17 @@ class Controller {
       } else if (stage_ == Starting || stage_ == Recording) stopRecord(now, false);
       else if (stage_ == Idle) startRecord(now);
     }
-    if (stage_ == Typing) {
+    if (stage_ == Typing || part_ == Typing) {
       // Cancel before stepping the queue if Caps Lock changed after preflight.
       if (usb.capsLock()) { interrupt(USBError); return; }
       runner_.tick(now, usb);
       if (runner_.fault()) { interrupt(USBError); return; }
       if (!runner_.running() && !runner_.settling(now)) {
         draft_ = true;
+        if (part_ == Typing) {
+          part_ = Idle; last_job_ = last_manual_; result_ = Okay;
+          return;
+        }
         if (submit_after_ && submit_enabled_ && auth_) startEnter(now);
         else finish(Okay);
       }
@@ -562,7 +580,7 @@ class Controller {
     armed_ = false;
   }
   void transition(Stage s, uint32_t now) { stage_ = s; since_ = now; }
-  void finish(Result r) { last_job_ = job_; job_ = 0; result_ = r; submit_after_ = false; stage_ = Idle; }
+  void finish(Result r) { part_ = Idle; last_job_ = job_; job_ = 0; result_ = r; submit_after_ = false; stage_ = Idle; }
   void nextJob() { counter_ = (counter_ % 0x7fffffffu)+1; job_ = counter_; result_ = Okay; }
   void startRecord(uint32_t now) {
     if (!auth_ || eraseActive() || stage_ != Idle) return;
@@ -587,7 +605,8 @@ class Controller {
   Mode mode_ = Unknown, preferred_ = Hold;
   Key1Action key1_action_ = RepeatBackspace;
   ErasePhase erase_ = ErasePhase::Idle;
-  Stage stage_ = Idle;
+  Stage stage_ = Idle, part_ = Idle;
+  uint32_t partAt_ = 0;
   Result result_ = Okay, ack_result_ = Okay;
   bridge::Mode strategy_ = bridge::Mode::Ascii;
   std::array<uint8_t,kMaxText> bytes_{};

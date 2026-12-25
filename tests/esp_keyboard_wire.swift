@@ -30,6 +30,11 @@ enum KeyboardFrames {
         let macFrames = try Wire.frames("A中。😀", job: 1, strategy: 3, speed: 3)
         precondition(macFrames[0][12] == 3)
         let frames = try Wire.frames("Hello 中 ESP-KeyBoard", job: 0x80000001, strategy: 1, speed: 3)
+        let child = try Wire.phraseFrames("Hello 中 ESP-KeyBoard", id: 0x80000001, parent: 1, strategy: 1, speed: 3, space: false)
+        precondition(child[0] == Data([22]) + frames[0].dropFirst() + Data([1,0,0,0]))
+        precondition(child.dropFirst() == frames.dropFirst())
+        let standalone = try Wire.phraseFrames("Hello 中 ESP-KeyBoard", id: 0x80000001, parent: nil, strategy: 1, speed: 3, space: false)
+        precondition(standalone == frames)
         for (index, var frame) in frames.enumerated() {
             frame[1] = UInt8(index+1)
             print(frame.map { String(format: "%02x", $0) }.joined())

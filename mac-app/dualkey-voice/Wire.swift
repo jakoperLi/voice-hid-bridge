@@ -443,6 +443,15 @@ enum Wire {
     static func normalize(_ input: String) -> String {
         input.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
     }
+    static func phraseFrames(_ text: String, id: UInt32, parent: UInt32?, strategy: UInt8,
+                             speed: UInt8, space: Bool) throws -> [Data] {
+        var frames = try frames((space ? " " : "") + text, job: id, strategy: strategy, speed: speed)
+        if let parent {
+            frames[0][0] = 22
+            frames[0].append(le(parent, 4))
+        }
+        return frames
+    }
     static func frames(_ text: String, job: UInt32, strategy: UInt8, speed: UInt8) throws -> [Data] {
         guard job != 0, strategy <= 3, speed <= fastUnicodeSpeed else { throw WireError.message("传输配置无效") }
         let data = Data(text.utf8)

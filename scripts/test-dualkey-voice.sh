@@ -14,7 +14,7 @@ xcrun swiftc -swift-version 5 -module-cache-path "$root/build/swift-voice-module
   mac-app/dualkey-voice/Wire.swift tests/dualkey_lights_wire.swift -o "$out/lights-wire"
 "$out/firmware-sim" --lights-fixture | "$out/lights-wire"
 xcrun swiftc -swift-version 5 -module-cache-path "$root/build/swift-voice-module-cache" \
-  mac-app/dualkey-voice/{Wire,Speech,OpenAITranscription,SpeechHints,SpeechPunctuation}.swift tests/speech-punctuation.swift -o "$out/speech-punctuation"
+  mac-app/dualkey-voice/{Wire,Speech,PhraseDictation,OpenAITranscription,SpeechHints,SpeechPunctuation}.swift tests/speech-punctuation.swift -o "$out/speech-punctuation"
 "$out/speech-punctuation"
 
 first='中文 Scala 123'

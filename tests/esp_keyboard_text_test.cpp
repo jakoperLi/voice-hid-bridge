@@ -50,7 +50,7 @@ int main() {
     frames.emplace_back(p,line.size()/2);
   }
   assert(frames.size() >= 4);
-  for (int scenario=0; scenario<=10; ++scenario) {
+  for (int scenario=0; scenario<=12; ++scenario) {
     Bridge b;
     Output usb;
     auto tick = [&] { ++usb.clock; b.tick(usb,true,1,false); };
@@ -101,7 +101,7 @@ int main() {
     b.scan(1,false,usb.now());
     assert(send(frames[0].first,14)==voice::Unavailable);
     b.scan(0,false,usb.now());
-    if (scenario == 8) {
+    if (scenario == 8 || scenario>=11) {
       assert(!b.enabled());
       assert(send({20,37},2)==voice::Okay && b.enabled());
       for (int i=0;i<50;++i) tick();
@@ -115,6 +115,28 @@ int main() {
       assert(send({voice::RecordAck,38,1},6)==voice::Okay);
       assert(b.status(usb.now())[2]==voice::Recording);
       assert(b.indicator(usb.now())==0x640000);
+      if (scenario>=11) {
+        assert(send({voice::ProbeParts,39},2)==voice::Okay);
+        for (auto [p,n]:frames) {
+          if (p[0]==voice::Begin) { p[0]=voice::BeginPart; p[14]=1; n=18; }
+          assert(send(p,n)==voice::Okay);
+        }
+        tick();
+        if (scenario==12) b.scan(1,false,usb.now());
+        for (int i=0;i<4000;++i) tick();
+        const auto state=b.status(usb.now());
+        if (scenario==12) {
+          assert(state[2]==voice::Idle && usb.reports.size()==2);
+          assert(usb.reports.back().keyboard_report.keycode[0]==0);
+        } else {
+          assert(state[2]==voice::Recording && voice::readLE(state.data()+10,4)==0x80000001);
+          b.scan(0,false,usb.now());
+          for (int i=0;i<50;++i) tick();
+          assert(send({voice::Skip,40,1},7)==voice::Okay);
+          assert(b.status(usb.now())[2]==voice::Idle);
+        }
+        continue;
+      }
       b.scan(0,false,usb.now());
       for (int i=0;i<50;++i) tick();
       assert(b.status(usb.now())[2]==voice::Finalizing);
